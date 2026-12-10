@@ -5,6 +5,7 @@
 <?php if (isset($nonce)): ?>
 <link rel="stylesheet" href="assets/css/atividades-layouts.css?v=<?= VERSAO ?>">
 <script nonce="<?= h($nonce) ?>" src="assets/js/atividades-layouts.js?v=<?= VERSAO ?>"></script>
+<script nonce="<?= h($nonce) ?>" src="assets/js/atividades-impressao.js?v=<?= VERSAO ?>"></script>
 <?php endif; ?>
 <main class="tela" id="t-atv" hidden>
 <header class="cabecalho-mod"><div class="txt"><h1>Atividades e provas</h1><p class="sub">Parta da biblioteca, desenvolva o planejamento e revise as questões antes de entregar à turma.</p></div></header>
