@@ -12,8 +12,11 @@ AddDefaultCharset UTF-8
   # --- Forcar HTTPS ---------------------------------------------------------------------------
   # Depois de ativar o SSL no hPanel (Seguranca > SSL), descomente as 2 linhas abaixo para
   # redirecionar todo acesso http:// para https:// (ou use a opcao "Forcar HTTPS" do hPanel).
-  # RewriteCond %{HTTPS} !=on
-  # RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+  # Ativo: atras do CDN da Hostinger o HTTPS chega como X-Forwarded-Proto, por isso as 2 condicoes
+  # (evita loop de redirecionamento). Comente as 3 linhas se o SSL do dominio nao estiver ativo.
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
   # --- Bloqueios ------------------------------------------------------------------------------
   # Dados (banco SQLite, sessoes, logs, config.php) e codigo interno nunca sao servidos.
