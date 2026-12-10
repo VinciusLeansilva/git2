@@ -93,7 +93,7 @@ def test_lancamentos_filtro_periodo(client):
 
 
 def test_titulos_fluxo(client, parceiro):
-    r = client.post("/api/titulos", json={"tipo": "PAGAR", "parceiro_id": parceiro["id"], "descricao": "Aluguel", "valor_cents": 50000, "vencimento": "2026-04-05"})
+    r = client.post("/api/titulos", json={"tipo": "PAGAR", "parceiro_id": parceiro["id"], "descricao": "Aluguel", "valor_cents": 50000, "vencimento": "2026-04-05", "conta_contrapartida_id": conta_id(client, "6.1.01")})
     assert r.status_code == 201 and r.json()["status"] == "ABERTO"
     tid = r.json()["id"]
     assert len(client.get("/api/titulos", params={"tipo": "PAGAR", "status": "ABERTO"}).json()) == 1
@@ -119,7 +119,8 @@ def test_titulo_baixa_conta_invalida_e_cancelar(client, parceiro):
 
 
 def test_titulo_validacoes(client, parceiro):
-    base = {"tipo": "PAGAR", "parceiro_id": parceiro["id"], "descricao": "x", "valor_cents": 100, "vencimento": "2026-04-05"}
+    base = {"tipo": "PAGAR", "parceiro_id": parceiro["id"], "descricao": "x", "valor_cents": 100, "vencimento": "2026-04-05",
+            "conta_contrapartida_id": conta_id(client, "6.1.01")}
     assert client.post("/api/titulos", json={**base, "valor_cents": 0}).status_code == 422
     assert client.post("/api/titulos", json={**base, "tipo": "X"}).status_code == 422
     assert client.post("/api/titulos", json={**base, "vencimento": "amanha"}).status_code == 422

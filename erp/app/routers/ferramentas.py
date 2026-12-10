@@ -7,8 +7,8 @@ from ..schemas import (ColaboradorIn, EmprestimoIn, FerramentaIn, ManutencaoConc
 from ..services import ferramentas_service as fs
 
 router = APIRouter(tags=["ferramentas"])
-ISO = r"^\d{4}-\d{2}-\d{2}$"
-COMP = r"^\d{4}-(0[1-9]|1[0-2])$"
+ISO = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+COMP = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
 
 
 @router.get("/colaboradores")

@@ -8,7 +8,7 @@ from ..services import contabil_service as cs
 from .. import schemas
 
 router = APIRouter(tags=["contabil"])
-ISO = r"^\d{4}-\d{2}-\d{2}$"
+ISO = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 
 
 @router.get("/contas")

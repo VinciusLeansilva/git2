@@ -2,7 +2,7 @@ import xml.etree.ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 from app import validators
-from conftest import conta_id, empresa_payload
+from conftest import conta_id, empresa_payload, login
 
 NS = {"n": "http://www.portalfiscal.inf.br/nfe"}
 
@@ -60,6 +60,10 @@ def test_xml_estrutura(client, empresa, parceiro, produto):
 @pytest.mark.parametrize("crt", [1, 2])
 def test_xml_simples_usa_csosn(client, parceiro, produto, crt):
     assert client.put("/api/empresa", json=empresa_payload(crt)).status_code == 200
+    # CRT 1/2 exige CSOSN no produto (CST 00 e rejeitado na emissao: ver test_fiscal.py)
+    produto = client.post("/api/produtos", json={"codigo": "SN", "descricao": "Prod SN", "ncm": "84713012", "cfop": "5102",
+                                                 "preco_cents": 10000, "cst_icms": "102", "cst_pis": "01",
+                                                 "aliq_pis": 1.65, "cst_cofins": "01", "aliq_cofins": 7.6}).json()
     n = emitir(client, parceiro, produto).json()
     root = ET.fromstring(client.get(f"/api/nfe/{n['id']}/xml").content)
     icms = root.find(".//n:det/n:imposto/n:ICMS", NS)
@@ -129,6 +133,7 @@ def test_rollback_atomico(tmp_path, monkeypatch, empresa_payload=empresa_payload
     from app.main import app
     from app.services import contabil_service
     with TestClient(app, raise_server_exceptions=False) as c:
+        login(c)
         assert c.put("/api/empresa", json=empresa_payload()).status_code == 200
         pid = c.post("/api/parceiros", json={"tipo": "CLIENTE", "cpf_cnpj": "52998224725", "nome": "C"}).json()["id"]
         prod = c.post("/api/produtos", json={"codigo": "A", "descricao": "A", "ncm": "84713012", "cfop": "5102", "unidade": "UN", "preco_cents": 1000, "aliq_icms": 18}).json()

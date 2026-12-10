@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS nfes (
   chave TEXT NOT NULL UNIQUE, dh_emi TEXT NOT NULL, parceiro_id INTEGER NOT NULL REFERENCES parceiros(id),
   natureza_op TEXT NOT NULL, valor_total_cents INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'GERADA' CHECK (status IN ('GERADA','CANCELADA')), xml TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_nfes_serie_numero ON nfes (serie, numero);
 CREATE TABLE IF NOT EXISTS nfe_itens (
   id INTEGER PRIMARY KEY AUTOINCREMENT, nfe_id INTEGER NOT NULL REFERENCES nfes(id),
   produto_id INTEGER NOT NULL REFERENCES produtos(id), qtd REAL NOT NULL,

@@ -204,6 +204,10 @@ def atrasadas(conn, hoje=None):
         e = conn.execute("SELECT * FROM emprestimos WHERE ferramenta_id = ? AND data_devolucao IS NULL",
                          (r["fid"],)).fetchone()
         f["emprestimo"] = dict(e)
+        col = conn.execute("SELECT nome FROM colaboradores WHERE id = ?", (e["colaborador_id"],)).fetchone()
+        f["colaborador_id"] = e["colaborador_id"]
+        f["colaborador_nome"] = col["nome"] if col else None
+        f["previsao_devolucao"] = e["previsao_devolucao"]
         out.append(f)
     return out
 
@@ -230,7 +234,8 @@ def depreciar(conn, competencia: str) -> dict:
             continue
         depreciavel = f["valor_aquisicao_cents"] - f["valor_residual_cents"]
         mensal = (2 * depreciavel + f["vida_util_meses"]) // (2 * f["vida_util_meses"])  # half-up
-        valor = depreciavel - mensal * (f["vida_util_meses"] - 1) if n == f["vida_util_meses"] else mensal
+        saldo = depreciavel - _acumulada(conn, f["id"])  # nunca ultrapassa o valor depreciavel
+        valor = saldo if n == f["vida_util_meses"] else min(mensal, saldo)  # ultimo mes leva o saldo
         if valor <= 0:
             continue
         lid = cs.criar_lancamento(conn, data_lanc, f"Depreciacao {competencia} - {f['codigo_patrimonial']}",

@@ -1,16 +1,44 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
+
+os.environ["ERP_USER"] = "admin"
+os.environ["ERP_PASSWORD"] = "senha-de-teste"
+os.environ["ERP_SECRET"] = "segredo-de-teste"
+USUARIO, SENHA = "admin", "senha-de-teste"
 
 CNPJ_EMP = "11.222.333/0001-81"
 CPF_OK = "529.982.247-25"
 
 
+@pytest.fixture(autouse=True)
+def _reset_auth():
+    from app import auth
+    auth.reset_rate_limit()
+    yield
+    auth.reset_rate_limit()
+
+
+def login(c):
+    r = c.post("/api/login", json={"usuario": USUARIO, "senha": SENHA})
+    assert r.status_code == 200, r.text
+    return c
+
+
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("ERP_DB", str(tmp_path / "test.db"))
+def anon_client(tmp_path, monkeypatch):
+    """Cliente sem sessao."""
+    monkeypatch.setenv("ERP_DB", str(tmp_path / "anon.db"))
     from app.main import app
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def client(anon_client):
+    """Cliente ja autenticado."""
+    return login(anon_client)
 
 
 def empresa_payload(crt=3):

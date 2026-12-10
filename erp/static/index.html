@@ -7,6 +7,11 @@
 <style>
 :root{--bg:#f4f6f9;--card:#fff;--ink:#1f2937;--muted:#6b7280;--line:#e5e7eb;--pri:#1e3a5f;--pri2:#2b5283;--ok:#15803d;--warn:#b45309;--err:#b91c1c;--info:#1d4ed8;--side:#16263d;--radius:8px}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
+#login{max-width:340px;margin:12vh auto;padding:0 16px}
+#login form{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
+#login label{display:block;margin-bottom:12px}
+#login input{width:100%}
 body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:var(--bg)}
 a{color:var(--pri2)}
 .layout{display:flex;min-height:100vh}
@@ -86,10 +91,12 @@ pre.xml{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:6px;font-siz
 </style>
 </head>
 <body>
-<div class="layout">
+<div id="login" hidden></div>
+<div class="layout" hidden>
   <nav class="side" aria-label="Módulos">
     <h1>ERP Controladoria<small>Gestão contábil e fiscal</small></h1>
     <div id="nav"></div>
+    <button type="button" id="logout" style="margin-top:12px">Sair</button>
   </nav>
   <main id="main" tabindex="-1"></main>
 </div>
@@ -135,7 +142,9 @@ function fmtDate(s) {
   if (!m) return String(s);
   return `${m[3]}/${m[2]}/${m[1]}` + (m[4] ? ` ${m[4]}:${m[5]}` : '');
 }
-const today = () => new Date().toISOString().slice(0, 10);
+const localISO = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const today = () => localISO(new Date());
+const todayPlus = n => { const d = new Date(); d.setDate(d.getDate() + n); return localISO(d); };
 const firstOfMonth = () => today().slice(0, 8) + '01';
 const digits = s => String(s || '').replace(/\D/g, '');
 function fmtDoc(v) {
@@ -183,6 +192,7 @@ async function api(path, opts = {}) {
   const ct = res.headers.get('content-type') || '';
   let body = null;
   if (res.status !== 204) body = ct.includes('json') ? await res.json().catch(() => null) : await res.text();
+  if (res.status === 401 && !opts.noauth) { if ($('#login').hidden) showLogin('Sessão expirada ou não autenticado. Entre novamente.'); const e = new Error('401'); e.status = 401; throw e; }
   if (!res.ok) {
     const msg = typeof body === 'string' ? (body || `Erro HTTP ${res.status}`) : errText(body, res.status);
     if (!opts.quiet) toast(msg, 'err');
@@ -307,7 +317,7 @@ async function renderEmpresa(box) {
   const v = k => e[k] ?? '';
   f.append(el('div', { class: 'grid' },
     field('CNPJ *', maskDoc(inp('cnpj', { value: fmtDoc(v('cnpj')), required: true, inputmode: 'numeric', maxlength: 18 })), '00.000.000/0000-00'),
-    field('Inscrição estadual', inp('ie', { value: v('ie') })),
+    field('Inscrição estadual', inp('ie', { value: v('ie') }), 'Obrigatória para emitir NF-e: dígitos ou ISENTO'),
     field('Razão social *', inp('razao_social', { value: v('razao_social'), required: true })),
     field('Nome fantasia', inp('nome_fantasia', { value: v('nome_fantasia') })),
     field('CRT', sel('crt', [['1', '1 — Simples Nacional'], ['2', '2 — Simples (excesso)'], ['3', '3 — Regime normal']]), 'Código de regime tributário'),
@@ -317,7 +327,7 @@ async function renderEmpresa(box) {
     field('Município', inp('municipio', { value: v('municipio') })),
     field('UF', inp('uf', { value: v('uf'), maxlength: 2, pattern: '[A-Za-z]{2}' })),
     field('CEP', maskDigits(inp('cep', { value: v('cep'), inputmode: 'numeric', pattern: '\\d{8}' }), 8), '8 dígitos'),
-    field('Série NF-e', inp('serie_nfe', { value: v('serie_nfe') || 1, type: 'number', min: 0 })),
+    field('Série NF-e', inp('serie_nfe', { value: v('serie_nfe') || 1, type: 'number', min: 1, max: 999 })),
     field('Próximo nº NF-e', inp('prox_numero_nfe', { value: v('prox_numero_nfe') || 1, type: 'number', min: 1 }))),
     el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Salvar empresa')));
   if (e.crt) f.elements.crt.value = String(e.crt);
@@ -380,7 +390,7 @@ function renderParceiros(box) {
       field('CEP', maskDigits(inp('cep', { value: p.cep ?? '', inputmode: 'numeric' }), 8), '8 dígitos'),
       field('E-mail', inp('email', { value: p.email ?? '', type: 'email' }))],
     after: (f, p) => { if (p.tipo) f.elements.tipo.value = p.tipo; if (p.ind_ie_dest) f.elements.ind_ie_dest.value = String(p.ind_ie_dest); },
-    toBody: d => Object.assign(d, { cpf_cnpj: digits(d.cpf_cnpj), uf: d.uf.toUpperCase(), ind_ie_dest: Number(d.ind_ie_dest), email: d.email || null }),
+    toBody: d => Object.assign(d, { cpf_cnpj: digits(d.cpf_cnpj), uf: d.uf.toUpperCase(), ind_ie_dest: Number(d.ind_ie_dest), email: d.email || '' }),
   });
 }
 
@@ -395,12 +405,13 @@ function renderProdutos(box) {
       field('CFOP *', maskDigits(inp('cfop', { value: p.cfop ?? '5102', required: true, inputmode: 'numeric', pattern: '[1-7]\\d{3}' }), 4), '4 dígitos, ex.: 5102 (venda dentro do estado)'),
       field('Unidade', inp('unidade', { value: p.unidade ?? 'UN', maxlength: 6 })),
       field('Preço (R$) *', inp('preco', { value: centsToInput(p.preco_cents), required: true, inputmode: 'decimal' }), 'ex.: 1.234,56'),
-      field('CST/CSOSN ICMS', inp('cst_icms', { value: p.cst_icms ?? '00' }), 'ex.: 00, 40, 102'),
+      field('CST/CSOSN ICMS', sel('cst_icms', [['00', 'CST 00 — Tributada integralmente (CRT 3)'], ['40', 'CST 40 — Isenta (CRT 3)'], ['41', 'CST 41 — Não tributada (CRT 3)'], ['50', 'CST 50 — Suspensão (CRT 3)'], ['102', 'CSOSN 102 — Sem crédito (CRT 1/2)'], ['103', 'CSOSN 103 — Isenção (CRT 1/2)'], ['300', 'CSOSN 300 — Imune (CRT 1/2)'], ['400', 'CSOSN 400 — Não tributada (CRT 1/2)']]), 'Deve ser compatível com o CRT da empresa'),
       field('Alíq. ICMS (%)', inp('aliq_icms', { value: p.aliq_icms ?? 18, type: 'number', step: '0.01', min: 0 })),
-      field('CST PIS', inp('cst_pis', { value: p.cst_pis ?? '01' })),
+      field('CST PIS', sel('cst_pis', [['01', '01 — Tributável (alíquota)'], ['02', '02 — Tributável (diferenciada)'], ['04', '04 — Monofásica'], ['05', '05 — Substituição tributária'], ['06', '06 — Alíquota zero'], ['07', '07 — Isenta'], ['08', '08 — Sem incidência'], ['09', '09 — Suspensão'], ['49', '49 — Outras saídas'], ['99', '99 — Outras operações']])),
       field('Alíq. PIS (%)', inp('aliq_pis', { value: p.aliq_pis ?? 1.65, type: 'number', step: '0.01', min: 0 })),
-      field('CST COFINS', inp('cst_cofins', { value: p.cst_cofins ?? '01' })),
+      field('CST COFINS', sel('cst_cofins', [['01', '01 — Tributável (alíquota)'], ['02', '02 — Tributável (diferenciada)'], ['04', '04 — Monofásica'], ['05', '05 — Substituição tributária'], ['06', '06 — Alíquota zero'], ['07', '07 — Isenta'], ['08', '08 — Sem incidência'], ['09', '09 — Suspensão'], ['49', '49 — Outras saídas'], ['99', '99 — Outras operações']])),
       field('Alíq. COFINS (%)', inp('aliq_cofins', { value: p.aliq_cofins ?? 7.6, type: 'number', step: '0.01', min: 0 }))],
+    after: (f, p) => { f.elements.cst_icms.value = p.cst_icms || '00'; f.elements.cst_pis.value = p.cst_pis || '01'; f.elements.cst_cofins.value = p.cst_cofins || '01'; },
     toBody: d => {
       const c = toCents(d.preco); if (Number.isNaN(c)) { toast('Preço inválido.', 'err'); throw new Error('preço inválido'); }
       const b = Object.assign({}, d, { preco_cents: c, aliq_icms: Number(d.aliq_icms), aliq_pis: Number(d.aliq_pis), aliq_cofins: Number(d.aliq_cofins) });
@@ -579,14 +590,11 @@ async function renderRelatorios(box) {
   };
   const dre = async () => {
     const r = await api('/relatorios/dre' + qs({ inicio: ini.value, fim: fim.value, centro_custo_id: cc.value }));
-    const lbl = { receita_bruta: 'Receita bruta', deducoes: '(−) Deduções', receita_liquida: '= Receita líquida', custos: '(−) Custos', lucro_bruto: '= Lucro bruto', despesas: '(−) Despesas', resultado: '= Resultado do período' };
-    const rows = [];
-    if (Array.isArray(r.linhas)) for (const l of r.linhas) rows.push({ d: l.descricao || l.nome || l.chave, v: l.valor_cents ?? l.valor, strong: false });
-    else for (const [k, v] of Object.entries(r || {})) {
-      if (typeof v !== 'number') continue;
-      const base = k.replace(/_cents$/, '');
-      rows.push({ d: lbl[base] || base.replace(/_/g, ' '), v, strong: base.startsWith('receita_liq') || base.startsWith('lucro') || base === 'resultado' });
-    }
+    const linhas = [['receita_bruta_cents', 'Receita bruta', false], ['deducoes_cents', '(−) Deduções', false],
+      ['receita_liquida_cents', '= Receita líquida', true], ['custos_cents', '(−) Custos', false],
+      ['lucro_bruto_cents', '= Lucro bruto', true], ['despesas_cents', '(−) Despesas', false],
+      ['resultado_cents', '= Resultado do período', true]];
+    const rows = linhas.filter(([k]) => r && typeof r[k] === 'number').map(([k, d, strong]) => ({ d, v: r[k], strong }));
     out.replaceChildren(el('div', { class: 'card' }, el('h3', null, `DRE — ${fmtDate(ini.value)} a ${fmtDate(fim.value)}` + (cc.value ? ` · CC ${cc.options[cc.selectedIndex].text}` : '')),
       rows.length ? el('div', { class: 'tbl-wrap' }, el('table', null, el('tbody', null, rows.map(x => el('tr', null,
         el('td', null, x.strong ? el('strong', null, x.d) : x.d), el('td', { class: 'num' }, x.strong ? el('strong', null, money(x.v)) : money(x.v))))))) : el('p', { class: 'empty' }, 'Sem dados.')));
@@ -609,6 +617,7 @@ function nfeTable(rows, onView) {
 async function previewXml(r) {
   try {
     const res = await fetch(`/api/nfe/${encodeURIComponent(r.id)}/xml`);
+    if (res.status === 401) { showLogin('Sessão expirada. Entre novamente.'); return; }
     const txt = await res.text();
     if (!res.ok) { let m = txt; try { m = errText(JSON.parse(txt), res.status); } catch (_) {} toast(m, 'err'); return; }
     openModal(`XML NF-e ${r.numero}`, el('pre', { class: 'xml', tabindex: 0 }, prettyXml(txt)));
@@ -651,7 +660,7 @@ async function renderNfe(box) {
     row.addEventListener('input', recalc); row.addEventListener('change', recalc);
     lines.appendChild(row); recalc();
   };
-  const venc = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  const venc = todayPlus(30);
   const f = el('form', { class: 'card', 'aria-label': 'Emitir NF-e' }, el('h3', null, 'Emitir NF-e (homologação, sem transmissão)'),
     el('div', { class: 'grid' },
       field('Destinatário *', sel('parceiro_id', [['', 'Selecione…']].concat(clientes.map(x => [x.id, `${x.nome} (${fmtDoc(x.cpf_cnpj)})`])), { required: true })),
@@ -724,10 +733,10 @@ async function renderFerramentas(box) {
   const emprestar = r => {
     const fm = el('form', null, el('div', { class: 'grid' },
       field('Colaborador *', sel('colaborador_id', [['', 'Selecione…']].concat(ativos.map(c => [c.id, `${c.matricula} — ${c.nome}`])), { required: true })),
-      field('Previsão de devolução *', inp('previsao_devolucao', { type: 'date', required: true, value: new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10) })),
+      field('Previsão de devolução *', inp('previsao_devolucao', { type: 'date', required: true, value: todayPlus(7) })),
       field('Observação', inp('obs'))), el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Confirmar empréstimo')));
     fm.addEventListener('submit', ev => { ev.preventDefault(); const d = formData(fm);
-      act(fm.querySelector('button'), r, 'emprestar', { colaborador_id: Number(d.colaborador_id), previsao_devolucao: d.previsao_devolucao, obs: d.obs || null }, 'Empréstimo registrado.'); });
+      act(fm.querySelector('button'), r, 'emprestar', { colaborador_id: Number(d.colaborador_id), previsao_devolucao: d.previsao_devolucao, obs: d.obs || '' }, 'Empréstimo registrado.'); });
     openModal(`Emprestar ${r.codigo_patrimonial} — ${r.descricao}`, fm);
   };
   const manutIni = r => {
@@ -790,7 +799,7 @@ async function renderDepreciacao(box) {
   submitter(f, async d => {
     if (!/^\d{4}-\d{2}$/.test(d.competencia)) { toast('Competência deve estar no formato AAAA-MM.', 'err'); return; }
     const r = await api('/ferramentas/depreciacao?competencia=' + encodeURIComponent(d.competencia), { method: 'POST' });
-    const rows = asList(r && (r.depreciacoes || r.itens || r.geradas) || r);
+    const rows = asList(r && (r.gerados) || r);
     const total = rows.reduce((a, x) => a + Number(x.valor_cents || 0), 0);
     toast(`Depreciação ${d.competencia} processada.`, 'ok');
     const summary = [];
@@ -804,7 +813,38 @@ async function renderDepreciacao(box) {
   box.append(f, out);
 }
 
-route();
+/* ---------- autenticação ---------- */
+function showLogin(msg) {
+  const m = $('#modal'); if (m && m.open) m.close();
+  $('.layout').hidden = true;
+  const box = $('#login'); box.hidden = false;
+  const f = el('form', { 'aria-label': 'Entrar' }, el('h2', null, 'ERP de Controladoria'),
+    msg ? el('p', { role: 'alert', style: 'color:var(--err)' }, msg) : null,
+    field('Usuário', inp('usuario', { required: true, autocomplete: 'username', maxlength: 100 })),
+    field('Senha', inp('senha', { type: 'password', required: true, autocomplete: 'current-password', maxlength: 200 })),
+    el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Entrar')));
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    try {
+      // sem trim: a senha deve ser enviada exatamente como digitada
+      await api('/login', { method: 'POST', body: { usuario: f.elements.usuario.value.trim(), senha: f.elements.senha.value }, noauth: true });
+      box.hidden = true; box.replaceChildren(); $('.layout').hidden = false; route();
+    } catch (e) { /* api() ja exibiu o erro (401/429) */ }
+  });
+  box.replaceChildren(f);
+  f.elements.usuario.focus();
+}
+$('#logout').addEventListener('click', async () => {
+  try { await api('/logout', { method: 'POST', noauth: true, quiet: true }); } catch (_) { /* segue para o login */ }
+  showLogin();
+});
+async function boot() {
+  try { await api('/me', { quiet: true, noauth: true }); }
+  catch (e) { if (e.status === 401) { showLogin(); return; } }
+  $('.layout').hidden = false;
+  route();
+}
+boot();
 </script>
 </body>
 </html>

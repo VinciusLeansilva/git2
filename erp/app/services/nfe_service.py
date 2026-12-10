@@ -3,6 +3,7 @@
 Fora de escopo: assinatura digital (XMLDSig), comunicacao com a SEFAZ, NFC-e, ST/DIFAL/IPI.
 """
 import secrets
+import sqlite3
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
@@ -10,6 +11,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from fastapi import HTTPException
 
 from .. import validators
+from ..schemas import ICMS_CSOSN, ICMS_CST, MAX_CENTS, PIS_COFINS_NT
 from . import contabil_service as cs
 
 NS = "http://www.portalfiscal.inf.br/nfe"
@@ -19,6 +21,8 @@ UF_CODIGO = {"RO": 11, "AC": 12, "AM": 13, "RR": 14, "PA": 15, "AP": 16, "TO": 1
              "CE": 23, "RN": 24, "PB": 25, "PE": 26, "AL": 27, "SE": 28, "BA": 29, "MG": 31, "ES": 32,
              "RJ": 33, "SP": 35, "PR": 41, "SC": 42, "RS": 43, "MS": 50, "MT": 51, "GO": 52, "DF": 53}
 
+TP_AMB = 2  # homologacao
+XNOME_DEST_HOMOLOG = "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL"
 NOTA_ESCOPO = (" Documento gerado em homologacao (tpAmb=2). Assinatura digital e transmissao a SEFAZ "
                "estao fora do escopo deste sistema. ")
 
@@ -49,9 +53,10 @@ def obter_empresa(conn) -> dict:
 def atualizar_empresa(conn, d) -> dict:
     conn.execute(
         "UPDATE empresa SET cnpj=?, ie=?, razao_social=?, nome_fantasia=?, crt=?, logradouro=?, numero=?,"
-        " bairro=?, cod_municipio=?, municipio=?, uf=?, cep=?, serie_nfe=? WHERE id=1",
+        " bairro=?, cod_municipio=?, municipio=?, uf=?, cep=?, serie_nfe=?,"
+        " prox_numero_nfe=COALESCE(?, prox_numero_nfe) WHERE id=1",
         (d.cnpj, d.ie, d.razao_social, d.nome_fantasia, d.crt, d.logradouro, d.numero, d.bairro,
-         d.cod_municipio, d.municipio, d.uf, d.cep, d.serie_nfe))
+         d.cod_municipio, d.municipio, d.uf, d.cep, d.serie_nfe, d.prox_numero_nfe))
     conn.commit()
     return obter_empresa(conn)
 
@@ -60,27 +65,42 @@ def _empresa_configurada(e: dict) -> bool:
     return bool(e["cnpj"] and e["razao_social"] and e["uf"] in UF_CODIGO and len(e["cod_municipio"]) == 7)
 
 
+def _validar_codigos_crt(prod: dict, crt: int) -> None:
+    cst = prod["cst_icms"]
+    if crt == 3 and cst not in ICMS_CST:
+        raise HTTPException(422, f"produto {prod['codigo']}: CSOSN {cst} incompativel com CRT 3; "
+                                 f"use CST {', '.join(ICMS_CST)}")
+    if crt in (1, 2) and cst not in ICMS_CSOSN:
+        raise HTTPException(422, f"produto {prod['codigo']}: CST {cst} incompativel com CRT {crt}; "
+                                 f"use CSOSN {', '.join(ICMS_CSOSN)}")
+
+
 def _impostos(prod: dict, base: int, crt: int) -> dict:
-    """Calcula tributos do item (modelo simplificado: aliquota ad valorem sobre vProd)."""
+    """Calcula tributos do item (modelo simplificado: aliquota ad valorem sobre vProd).
+
+    Grupos sem valor (ICMS 40/41/50, ICMSSN, PIS/COFINS NT) tem base, aliquota e valor zerados,
+    de modo que os totais do XML coincidem com a soma das tags emitidas.
+    """
     def calc(aliq):
         return _round_cents(Decimal(base) * Decimal(str(aliq)) / 100)
 
+    cst = prod["cst_icms"]
     if crt == 3:
-        cst = prod["cst_icms"] if len(prod["cst_icms"]) == 2 else "00"
         icms = {"grupo": "CST", "cod": cst}
         if cst == "00":
             icms.update(base=base, aliq=prod["aliq_icms"], valor=calc(prod["aliq_icms"]))
         else:
             icms.update(base=0, aliq=0, valor=0)
     else:
-        csosn = prod["cst_icms"] if len(prod["cst_icms"]) == 3 else "102"
-        icms = {"grupo": "CSOSN", "cod": csosn, "base": 0, "aliq": 0, "valor": 0}
-    return {
-        "icms": icms,
-        "pis": {"cod": prod["cst_pis"], "base": base, "aliq": prod["aliq_pis"], "valor": calc(prod["aliq_pis"])},
-        "cofins": {"cod": prod["cst_cofins"], "base": base, "aliq": prod["aliq_cofins"],
-                   "valor": calc(prod["aliq_cofins"])},
-    }
+        icms = {"grupo": "CSOSN", "cod": cst, "base": 0, "aliq": 0, "valor": 0}
+
+    def pc(cod, aliq):
+        if cod in PIS_COFINS_NT:
+            return {"cod": cod, "base": 0, "aliq": 0, "valor": 0}
+        return {"cod": cod, "base": base, "aliq": aliq, "valor": calc(aliq)}
+
+    return {"icms": icms, "pis": pc(prod["cst_pis"], prod["aliq_pis"]),
+            "cofins": pc(prod["cst_cofins"], prod["aliq_cofins"])}
 
 
 def _xml_icms(imposto, icms, crt):
@@ -113,7 +133,7 @@ def _xml_pis_cofins(imposto, nome, t):
         _sub(x, f"vBC", money(t["base"]))
         _sub(x, f"p{nome}", f"{t['aliq']:.4f}")
         _sub(x, f"v{nome}", money(t["valor"]))
-    elif cod in ("04", "05", "06", "07", "08", "09"):
+    elif cod in PIS_COFINS_NT:
         x = _sub(g, f"{nome}NT")
         _sub(x, "CST", cod)
     else:
@@ -126,7 +146,6 @@ def _xml_pis_cofins(imposto, nome, t):
 
 def montar_xml(emp, parc, itens, chave, numero, dh_emi, natureza_op, forma_pag, total) -> str:
     root = ET.Element(_q("NFe"))
-    root.append(ET.Comment(NOTA_ESCOPO))
     inf = _sub(root, "infNFe", versao="4.00", Id="NFe" + chave)
     ide = _sub(inf, "ide")
     _sub(ide, "cUF", UF_CODIGO[emp["uf"]])
@@ -142,7 +161,7 @@ def montar_xml(emp, parc, itens, chave, numero, dh_emi, natureza_op, forma_pag, 
     _sub(ide, "tpImp", 1)
     _sub(ide, "tpEmis", 1)
     _sub(ide, "cDV", chave[43])
-    _sub(ide, "tpAmb", 2)
+    _sub(ide, "tpAmb", TP_AMB)
     _sub(ide, "finNFe", 1)
     _sub(ide, "indFinal", 1)
     _sub(ide, "indPres", 1)
@@ -163,13 +182,12 @@ def montar_xml(emp, parc, itens, chave, numero, dh_emi, natureza_op, forma_pag, 
     _sub(en, "UF", emp["uf"])
     if emp["cep"]:
         _sub(en, "CEP", emp["cep"])
-    if emp["ie"]:
-        _sub(emit, "IE", emp["ie"])
+    _sub(emit, "IE", emp["ie"])  # obrigatoria (validada em emitir); "ISENTO" apenas se informado
     _sub(emit, "CRT", emp["crt"])
 
     dest = _sub(inf, "dest")
     _sub(dest, "CPF" if len(parc["cpf_cnpj"]) == 11 else "CNPJ", parc["cpf_cnpj"])
-    _sub(dest, "xNome", parc["nome"])
+    _sub(dest, "xNome", XNOME_DEST_HOMOLOG if TP_AMB == 2 else parc["nome"])
     ed = _sub(dest, "enderDest")
     _sub(ed, "xLgr", parc["logradouro"] or "NAO INFORMADO")
     _sub(ed, "nro", parc["numero"] or "S/N")
@@ -180,7 +198,7 @@ def montar_xml(emp, parc, itens, chave, numero, dh_emi, natureza_op, forma_pag, 
     if parc["cep"]:
         _sub(ed, "CEP", parc["cep"])
     _sub(dest, "indIEDest", parc["ind_ie_dest"])
-    if parc["ie"] and parc["ind_ie_dest"] == 1:
+    if parc["ind_ie_dest"] == 1:
         _sub(dest, "IE", parc["ie"])
     if parc["email"]:
         _sub(dest, "email", parc["email"])
@@ -232,7 +250,9 @@ def montar_xml(emp, parc, itens, chave, numero, dh_emi, natureza_op, forma_pag, 
     _sub(dp, "tPag", forma_pag)
     _sub(dp, "vPag", money(total))
 
-    return '<?xml version="1.0" encoding="UTF-8"?>' + ET.tostring(root, encoding="unicode")
+    # O comentario fica fora de <NFe> (apos a declaracao XML) para nao alterar o conteudo do documento.
+    return ('<?xml version="1.0" encoding="UTF-8"?>' + f"<!--{NOTA_ESCOPO}-->"
+            + ET.tostring(root, encoding="unicode"))
 
 
 def _gerar_chave(emp, numero, agora) -> str:
@@ -242,23 +262,39 @@ def _gerar_chave(emp, numero, agora) -> str:
 
 
 def emitir(conn, d) -> dict:
+    # Trava de escrita antes de ler a empresa: serie e numero sao lidos/incrementados atomicamente
+    # (emissoes concorrentes se serializam; erros fazem rollback via get_db).
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
     emp = obter_empresa(conn)
     if not _empresa_configurada(emp):
         raise HTTPException(409, "empresa nao configurada: preencha PUT /api/empresa antes de emitir")
+    if not emp["ie"]:
+        raise HTTPException(422, "IE da empresa obrigatoria para emitir NF-e (informe a IE ou 'ISENTO')")
     parc = cs.get_or_404(conn, "parceiros", d.parceiro_id, "parceiro")
+    if parc["ind_ie_dest"] == 1 and not parc["ie"]:
+        raise HTTPException(422, "destinatario contribuinte (ind_ie_dest=1) exige IE no cadastro do parceiro")
     itens = []
     for it in d.itens:
         prod = cs.get_or_404(conn, "produtos", it.produto_id, "produto")
+        _validar_codigos_crt(prod, emp["crt"])
         unit = it.valor_unit_cents if it.valor_unit_cents is not None else prod["preco_cents"]
         if unit <= 0:
             raise HTTPException(422, f"produto {prod['codigo']} sem preco; informe valor_unit_cents")
-        qtd = Decimal(str(it.qtd))
-        valor = _round_cents(qtd * unit)
+        qtd = Decimal(repr(it.qtd))
+        qtd4 = qtd.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        if qtd4 != qtd:
+            raise HTTPException(422, "qtd admite no maximo 4 casas decimais")
+        valor = _round_cents(qtd4 * unit)
         if valor <= 0:
             raise HTTPException(422, "valor do item deve ser positivo")
-        itens.append({"produto": prod, "qtd": float(qtd), "valor_unit_cents": unit, "valor_cents": valor,
+        if valor > MAX_CENTS:
+            raise HTTPException(422, f"valor do item {prod['codigo']} excede o limite permitido")
+        itens.append({"produto": prod, "qtd": float(qtd4), "valor_unit_cents": unit, "valor_cents": valor,
                       "impostos": _impostos(prod, valor, emp["crt"])})
     total = sum(i["valor_cents"] for i in itens)
+    if total > MAX_CENTS:
+        raise HTTPException(422, "valor total da NF-e excede o limite permitido")
 
     numero = emp["prox_numero_nfe"]
     conn.execute("UPDATE empresa SET prox_numero_nfe = prox_numero_nfe + 1 WHERE id = 1")
@@ -267,10 +303,13 @@ def emitir(conn, d) -> dict:
     dh_emi = agora.isoformat(timespec="seconds")
     xml = montar_xml(emp, parc, itens, chave, numero, dh_emi, d.natureza_op, d.forma_pag, total)
 
-    cur = conn.execute(
-        "INSERT INTO nfes (numero, serie, chave, dh_emi, parceiro_id, natureza_op, valor_total_cents, status, xml)"
-        " VALUES (?,?,?,?,?,?,?,'GERADA',?)",
-        (numero, emp["serie_nfe"], chave, dh_emi, parc["id"], d.natureza_op, total, xml))
+    try:
+        cur = conn.execute(
+            "INSERT INTO nfes (numero, serie, chave, dh_emi, parceiro_id, natureza_op, valor_total_cents, status, xml)"
+            " VALUES (?,?,?,?,?,?,?,'GERADA',?)",
+            (numero, emp["serie_nfe"], chave, dh_emi, parc["id"], d.natureza_op, total, xml))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, f"numero {numero}/serie {emp['serie_nfe']} ja utilizado; ajuste o proximo numero")
     nfe_id = cur.lastrowid
     imposto_total = 0
     for it in itens:

@@ -1,18 +1,69 @@
 """Modelos Pydantic. Valores monetarios sempre em centavos inteiros (*_cents)."""
 import re
 from datetime import date
-from typing import Literal, Optional
+from decimal import Decimal
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationInfo, field_validator, model_validator
 
 from . import validators as v
 
+MAX_CENTS = 10**13
+MAX_ID = 2**63 - 1
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+# Tipos reutilizaveis (limites defensivos)
+Id = Annotated[StrictInt, Field(ge=1, le=MAX_ID)]
+Cents = Annotated[StrictInt, Field(ge=0, le=MAX_CENTS)]
+CentsPos = Annotated[StrictInt, Field(gt=0, le=MAX_CENTS)]
+Aliq = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
+
+# CST/CSOSN efetivamente implementados na geracao do XML
+ICMS_CST = ("00", "40", "41", "50")          # CRT 3
+ICMS_CSOSN = ("102", "103", "300", "400")    # CRT 1/2
+PIS_COFINS_CST = ("01", "02", "04", "05", "06", "07", "08", "09", "49", "99")
+PIS_COFINS_NT = ("04", "05", "06", "07", "08", "09")
+
 
 def _iso_date(value: str) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         raise ValueError("data deve estar no formato AAAA-MM-DD")
     date.fromisoformat(value)
     return value
+
+
+def _ie(value: str) -> str:
+    """IE: vazio, 'ISENTO' ou 2 a 14 digitos (pontuacao removida)."""
+    x = value.strip()
+    if not x:
+        return ""
+    if x.upper() == "ISENTO":
+        return "ISENTO"
+    d = v.only_digits(x)
+    if not 2 <= len(d) <= 14 or re.sub(r"[0-9.\-/ ]", "", x):
+        raise ValueError("IE invalida: use 2 a 14 digitos ou ISENTO")
+    return d
+
+
+class _Base(BaseModel):
+    """Base: None -> '' em campos str opcionais e rejeicao de caracteres de controle."""
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _none_para_vazio(cls, val, info: ValidationInfo):
+        if val is None:
+            f = cls.model_fields.get(info.field_name)
+            if f is not None and f.annotation is str and f.default == "":
+                return ""
+        return val
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _sem_controle(cls, val):
+        if isinstance(val, str) and _CONTROL.search(val):
+            raise ValueError("caracteres de controle nao sao permitidos")
+        return val
 
 
 def _digits_field(value: str, n: int, nome: str, allow_empty=True) -> str:
@@ -24,14 +75,14 @@ def _digits_field(value: str, n: int, nome: str, allow_empty=True) -> str:
     return d
 
 
-class _Endereco(BaseModel):
-    logradouro: str = ""
-    numero: str = ""
-    bairro: str = ""
-    cod_municipio: str = ""
-    municipio: str = ""
-    uf: str = ""
-    cep: str = ""
+class _Endereco(_Base):
+    logradouro: str = Field(default="", max_length=60)
+    numero: str = Field(default="", max_length=60)
+    bairro: str = Field(default="", max_length=60)
+    cod_municipio: str = Field(default="", max_length=20)
+    municipio: str = Field(default="", max_length=60)
+    uf: str = Field(default="", max_length=10)
+    cep: str = Field(default="", max_length=20)
 
     @field_validator("cod_municipio")
     @classmethod
@@ -53,14 +104,20 @@ class _Endereco(BaseModel):
 
 
 class EmpresaIn(_Endereco):
-    cnpj: str
-    razao_social: str = Field(min_length=1)
+    cnpj: str = Field(max_length=30)
+    razao_social: str = Field(min_length=1, max_length=60)
     crt: Literal[1, 2, 3]
-    ie: str = ""
-    nome_fantasia: str = ""
-    serie_nfe: int = Field(default=1, ge=1, le=999)
-    uf: str = Field(min_length=2)
-    cod_municipio: str = Field(min_length=7)
+    ie: str = Field(default="", max_length=30)
+    nome_fantasia: str = Field(default="", max_length=60)
+    serie_nfe: StrictInt = Field(default=1, ge=1, le=999)
+    prox_numero_nfe: Optional[StrictInt] = Field(default=None, ge=1, le=999_999_999)
+    uf: str = Field(min_length=2, max_length=10)
+    cod_municipio: str = Field(min_length=7, max_length=20)
+
+    @field_validator("ie")
+    @classmethod
+    def _ie_v(cls, x):
+        return _ie(x)
 
     @field_validator("cnpj")
     @classmethod
@@ -72,11 +129,16 @@ class EmpresaIn(_Endereco):
 
 class ParceiroIn(_Endereco):
     tipo: Literal["CLIENTE", "FORNECEDOR", "AMBOS"]
-    cpf_cnpj: str
-    nome: str = Field(min_length=1)
-    ie: str = ""
+    cpf_cnpj: str = Field(max_length=30)
+    nome: str = Field(min_length=1, max_length=60)
+    ie: str = Field(default="", max_length=30)
     ind_ie_dest: Literal[1, 2, 9] = 9
-    email: str = ""
+    email: str = Field(default="", max_length=60)
+
+    @field_validator("ie")
+    @classmethod
+    def _ie_v(cls, x):
+        return _ie(x)
 
     @field_validator("cpf_cnpj")
     @classmethod
@@ -86,19 +148,19 @@ class ParceiroIn(_Endereco):
         return v.only_digits(x)
 
 
-class ProdutoIn(BaseModel):
-    codigo: str = Field(min_length=1)
-    descricao: str = Field(min_length=1)
-    ncm: str
-    cfop: str
-    unidade: str = "UN"
-    preco_cents: StrictInt = Field(ge=0)
-    cst_icms: str = "00"
-    aliq_icms: float = Field(default=0, ge=0, le=100)
-    cst_pis: str = "01"
-    aliq_pis: float = Field(default=0, ge=0, le=100)
-    cst_cofins: str = "01"
-    aliq_cofins: float = Field(default=0, ge=0, le=100)
+class ProdutoIn(_Base):
+    codigo: str = Field(min_length=1, max_length=60)
+    descricao: str = Field(min_length=1, max_length=120)
+    ncm: str = Field(max_length=20)
+    cfop: str = Field(max_length=20)
+    unidade: str = Field(default="UN", min_length=1, max_length=6)
+    preco_cents: Cents
+    cst_icms: str = Field(default="00", max_length=10)
+    aliq_icms: Aliq = 0
+    cst_pis: str = Field(default="01", max_length=10)
+    aliq_pis: Aliq = 0
+    cst_cofins: str = Field(default="01", max_length=10)
+    aliq_cofins: Aliq = 0
 
     @field_validator("ncm")
     @classmethod
@@ -114,39 +176,47 @@ class ProdutoIn(BaseModel):
             raise ValueError("CFOP deve ter 4 digitos")
         return x
 
-    @field_validator("cst_icms", "cst_pis", "cst_cofins")
+    @field_validator("cst_icms")
     @classmethod
-    def _cst(cls, x):
-        if not re.fullmatch(r"\d{2,3}", x):
-            raise ValueError("CST/CSOSN invalido")
+    def _cst_icms(cls, x):
+        if x not in ICMS_CST + ICMS_CSOSN:
+            raise ValueError("CST/CSOSN de ICMS nao suportado; aceitos: CST " + ", ".join(ICMS_CST)
+                             + " (CRT 3) e CSOSN " + ", ".join(ICMS_CSOSN) + " (CRT 1/2)")
+        return x
+
+    @field_validator("cst_pis", "cst_cofins")
+    @classmethod
+    def _cst_pc(cls, x):
+        if x not in PIS_COFINS_CST:
+            raise ValueError("CST de PIS/COFINS nao suportado; aceitos: " + ", ".join(PIS_COFINS_CST))
         return x
 
 
-class ContaIn(BaseModel):
-    codigo: str = Field(min_length=1)
-    nome: str = Field(min_length=1)
+class ContaIn(_Base):
+    codigo: str = Field(min_length=1, max_length=20)
+    nome: str = Field(min_length=1, max_length=120)
     tipo: Literal["ATIVO", "PASSIVO", "PL", "RECEITA", "DEDUCAO", "CUSTO", "DESPESA"]
     natureza: Literal["D", "C"]
     analitica: bool = True
 
 
-class CentroCustoIn(BaseModel):
-    codigo: str = Field(min_length=1)
-    nome: str = Field(min_length=1)
+class CentroCustoIn(_Base):
+    codigo: str = Field(min_length=1, max_length=20)
+    nome: str = Field(min_length=1, max_length=120)
     ativo: bool = True
 
 
-class PartidaIn(BaseModel):
-    conta_id: StrictInt
-    centro_custo_id: Optional[StrictInt] = None
+class PartidaIn(_Base):
+    conta_id: Id
+    centro_custo_id: Optional[Id] = None
     tipo: Literal["D", "C"]
-    valor_cents: StrictInt = Field(gt=0)
+    valor_cents: CentsPos
 
 
-class LancamentoIn(BaseModel):
+class LancamentoIn(_Base):
     data: str
-    historico: str = ""
-    partidas: list[PartidaIn] = Field(min_length=2)
+    historico: str = Field(default="", max_length=500)
+    partidas: list[PartidaIn] = Field(min_length=2, max_length=200)
 
     @field_validator("data")
     @classmethod
@@ -162,13 +232,19 @@ class LancamentoIn(BaseModel):
         return self
 
 
-class TituloIn(BaseModel):
+class TituloIn(_Base):
     tipo: Literal["PAGAR", "RECEBER"]
-    parceiro_id: StrictInt
-    descricao: str = ""
-    valor_cents: StrictInt = Field(gt=0)
+    parceiro_id: Id
+    descricao: str = Field(default="", max_length=120)
+    valor_cents: CentsPos
     vencimento: str
-    conta_contrapartida_id: Optional[StrictInt] = None
+    conta_contrapartida_id: Optional[Id] = None
+
+    @model_validator(mode="after")
+    def _pagar_exige_contrapartida(self):
+        if self.tipo == "PAGAR" and self.conta_contrapartida_id is None:
+            raise ValueError("conta_contrapartida_id e obrigatoria para titulos PAGAR")
+        return self
 
     @field_validator("vencimento")
     @classmethod
@@ -176,9 +252,9 @@ class TituloIn(BaseModel):
         return _iso_date(x)
 
 
-class BaixaIn(BaseModel):
+class BaixaIn(_Base):
     data_pagamento: str
-    conta_id: StrictInt
+    conta_id: Id
 
     @field_validator("data_pagamento")
     @classmethod
@@ -186,18 +262,25 @@ class BaixaIn(BaseModel):
         return _iso_date(x)
 
 
-class NfeItemIn(BaseModel):
-    produto_id: StrictInt
-    qtd: float = Field(gt=0)
-    valor_unit_cents: Optional[StrictInt] = Field(default=None, gt=0)
+class NfeItemIn(_Base):
+    produto_id: Id
+    qtd: float = Field(gt=0, le=1e9, allow_inf_nan=False)
+    valor_unit_cents: Optional[CentsPos] = None
+
+    @field_validator("qtd")
+    @classmethod
+    def _qtd_4_casas(cls, x):
+        if Decimal(repr(x)).as_tuple().exponent < -4:
+            raise ValueError("qtd admite no maximo 4 casas decimais")
+        return x
 
 
-class NfeIn(BaseModel):
-    parceiro_id: StrictInt
-    itens: list[NfeItemIn] = Field(min_length=1)
+class NfeIn(_Base):
+    parceiro_id: Id
+    itens: list[NfeItemIn] = Field(min_length=1, max_length=990)
     vencimento: str
-    forma_pag: str = Field(default="01", pattern=r"^\d{2}$")
-    natureza_op: str = "VENDA DE MERCADORIA"
+    forma_pag: str = Field(default="01", pattern=r"^[0-9]{2}$")
+    natureza_op: str = Field(default="VENDA DE MERCADORIA", min_length=1, max_length=60)
 
     @field_validator("vencimento")
     @classmethod
@@ -205,19 +288,24 @@ class NfeIn(BaseModel):
         return _iso_date(x)
 
 
-class ColaboradorIn(BaseModel):
-    matricula: str = Field(min_length=1)
-    nome: str = Field(min_length=1)
+class LoginIn(_Base):
+    usuario: str = Field(max_length=100)
+    senha: str = Field(max_length=200)
+
+
+class ColaboradorIn(_Base):
+    matricula: str = Field(min_length=1, max_length=30)
+    nome: str = Field(min_length=1, max_length=120)
     ativo: bool = True
 
 
-class FerramentaIn(BaseModel):
-    codigo_patrimonial: str = Field(min_length=1)
-    descricao: str = Field(min_length=1)
-    centro_custo_id: Optional[StrictInt] = None
-    valor_aquisicao_cents: StrictInt = Field(ge=0)
-    valor_residual_cents: StrictInt = Field(default=0, ge=0)
-    vida_util_meses: StrictInt = Field(gt=0)
+class FerramentaIn(_Base):
+    codigo_patrimonial: str = Field(min_length=1, max_length=30)
+    descricao: str = Field(min_length=1, max_length=120)
+    centro_custo_id: Optional[Id] = None
+    valor_aquisicao_cents: Cents
+    valor_residual_cents: Cents = 0
+    vida_util_meses: StrictInt = Field(gt=0, le=1200)
     data_aquisicao: str
 
     @field_validator("data_aquisicao")
@@ -232,10 +320,10 @@ class FerramentaIn(BaseModel):
         return self
 
 
-class EmprestimoIn(BaseModel):
-    colaborador_id: StrictInt
+class EmprestimoIn(_Base):
+    colaborador_id: Id
     previsao_devolucao: str
-    obs: str = ""
+    obs: str = Field(default="", max_length=500)
 
     @field_validator("previsao_devolucao")
     @classmethod
@@ -243,9 +331,9 @@ class EmprestimoIn(BaseModel):
         return _iso_date(x)
 
 
-class ManutencaoIniciarIn(BaseModel):
-    descricao: str = ""
+class ManutencaoIniciarIn(_Base):
+    descricao: str = Field(default="", max_length=500)
 
 
-class ManutencaoConcluirIn(BaseModel):
-    custo_cents: StrictInt = Field(ge=0)
+class ManutencaoConcluirIn(_Base):
+    custo_cents: Cents

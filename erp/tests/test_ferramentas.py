@@ -159,3 +159,54 @@ def test_depreciacao_competencia_invalida(client):
     assert client.post("/api/ferramentas/depreciacao", params={"competencia": "2026-13"}).status_code == 422
     assert client.post("/api/ferramentas/depreciacao", params={"competencia": "202602"}).status_code == 422
     assert client.post("/api/ferramentas/depreciacao").status_code == 422
+
+
+def _meses(inicio_ano, inicio_mes, n):
+    y, m = inicio_ano, inicio_mes
+    for _ in range(n):
+        yield f"{y}-{m:02d}"
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+
+
+def test_depreciacao_7_centavos_em_14_meses_soma_exato(client):
+    t = mk_tool(client, valor_aquisicao_cents=7, valor_residual_cents=0, vida_util_meses=14, data_aquisicao="2026-01-10")
+    total = 0
+    for comp in _meses(2026, 2, 16):  # 14 competencias + 2 apos o fim
+        r = client.post("/api/ferramentas/depreciacao", params={"competencia": comp}).json()
+        total += r["total_cents"]
+        assert all(g["valor_cents"] > 0 for g in r["gerados"])
+    assert total == 7
+    f = client.get(f"/api/ferramentas/{t['id']}").json()
+    assert f["depreciacao_acumulada_cents"] == 7
+    deps = client.get(f"/api/ferramentas/{t['id']}/historico").json()["depreciacoes"]
+    assert all(d["valor_cents"] == 1 for d in deps) and len(deps) == 7
+
+
+def test_depreciacao_nunca_excede_depreciavel_e_ultimo_mes_leva_saldo(client):
+    # meses pulados: no ultimo mes leva o saldo restante, sem ultrapassar
+    t = mk_tool(client, valor_aquisicao_cents=10000, valor_residual_cents=1000, vida_util_meses=3, data_aquisicao="2026-01-31")
+    r1 = client.post("/api/ferramentas/depreciacao", params={"competencia": "2026-02"}).json()
+    assert r1["total_cents"] == 3000
+    r3 = client.post("/api/ferramentas/depreciacao", params={"competencia": "2026-04"}).json()
+    assert r3["total_cents"] == 6000  # saldo restante (9000 - 3000)
+    assert client.get(f"/api/ferramentas/{t['id']}").json()["depreciacao_acumulada_cents"] == 9000
+    assert client.post("/api/ferramentas/depreciacao", params={"competencia": "2026-03"}).json()["total_cents"] == 0
+
+
+def test_depreciacao_valor_zero_ignorado(client):
+    mk_tool(client, valor_aquisicao_cents=500, valor_residual_cents=500, vida_util_meses=12, data_aquisicao="2026-01-01")
+    r = client.post("/api/ferramentas/depreciacao", params={"competencia": "2026-02"}).json()
+    assert r["gerados"] == [] and r["total_cents"] == 0
+
+
+def test_atrasadas_inclui_colaborador_no_topo(client):
+    t = mk_tool(client)
+    c = mk_col(client)
+    client.post(f"/api/ferramentas/{t['id']}/emprestar", json={"colaborador_id": c["id"], "previsao_devolucao": "2026-05-10", "obs": None})
+    r = client.get("/api/ferramentas/alertas/atrasadas", params={"data": "2026-05-15"}).json()[0]
+    assert r["colaborador_nome"] == "Joao" and r["colaborador_id"] == c["id"]
+    assert r["previsao_devolucao"] == "2026-05-10"
+    assert r["emprestimo"]["previsao_devolucao"] == "2026-05-10"
+    assert r["emprestimo"]["obs"] == ""

@@ -3,7 +3,7 @@ import re
 
 
 def only_digits(value) -> str:
-    return re.sub(r"\D", "", value) if isinstance(value, str) else ""
+    return re.sub(r"[^0-9]", "", value) if isinstance(value, str) else ""
 
 
 def _dv(digits: str, weights: list[int]) -> int:
@@ -36,11 +36,11 @@ def valid_cpf_cnpj(value) -> bool:
 
 
 def valid_ncm(value) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"\d{8}", value) is not None
+    return isinstance(value, str) and re.fullmatch(r"[0-9]{8}", value) is not None
 
 
 def valid_cfop(value) -> bool:
-    return isinstance(value, str) and re.fullmatch(r"[1-7]\d{3}", value) is not None
+    return isinstance(value, str) and re.fullmatch(r"[1-7][0-9]{3}", value) is not None
 
 
 def chave_dv(chave43: str) -> int:
@@ -54,6 +54,6 @@ def chave_dv(chave43: str) -> int:
 
 
 def valid_chave(chave) -> bool:
-    if not isinstance(chave, str) or not re.fullmatch(r"\d{44}", chave):
+    if not isinstance(chave, str) or not re.fullmatch(r"[0-9]{44}", chave):
         return False
     return chave_dv(chave[:43]) == int(chave[43])
