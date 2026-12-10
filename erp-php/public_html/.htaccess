@@ -19,6 +19,8 @@ AddDefaultCharset UTF-8
   # Dados (banco SQLite, sessoes, logs, config.php) e codigo interno nunca sao servidos.
   RewriteRule ^(data|lib)(/|$) - [F,L]
   # Arquivos ocultos (.git, .env...) e o roteador de desenvolvimento.
+  # /.well-known/ precisa ficar acessivel (emissao/renovacao do SSL e verificacao de dominio).
+  RewriteRule ^\.well-known/ - [L]
   RewriteRule (^|/)\. - [F,L]
   RewriteRule ^router-dev\.php$ - [F,L]
 

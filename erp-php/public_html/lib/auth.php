@@ -182,11 +182,19 @@ function setup_criar(mixed $body): StatusResponse
     // Codigo de instalacao de uso unico: impede que um visitante qualquer crie o
     // administrador entre o upload e o primeiro acesso do dono.
     $tokenFile = ensure_data_dir() . '/setup_token.txt';
-    if (is_file($tokenFile)) {
-        $esperado = trim((string) @file_get_contents($tokenFile));
-        if ($esperado === '' || !hash_equals($esperado, trim($d['codigo']))) {
-            throw new ApiError(403, 'Codigo de instalacao invalido');
+    if (!is_file($tokenFile)) {
+        // Falha fechada: sem codigo de instalacao, gera um e exige que o dono o leia no servidor.
+        $fh = @fopen($tokenFile, 'x');
+        if ($fh !== false) {
+            fwrite($fh, bin2hex(random_bytes(16)) . "\n");
+            fclose($fh);
+            @chmod($tokenFile, 0600);
         }
+        throw new ApiError(403, 'Codigo de instalacao gerado no servidor: abra data/setup_token.txt no Gerenciador de Arquivos do hPanel e informe-o aqui');
+    }
+    $esperado = trim((string) @file_get_contents($tokenFile));
+    if ($esperado === '' || !hash_equals($esperado, trim($d['codigo']))) {
+        throw new ApiError(403, 'Codigo de instalacao invalido');
     }
     $cfg = [
         'usuario' => $d['usuario'],
@@ -205,9 +213,7 @@ function setup_criar(mixed $body): StatusResponse
     fwrite($fh, $php);
     fclose($fh);
     @chmod(config_path(), 0600);
-    if (is_file($tokenFile)) {
-        @unlink($tokenFile);
-    }
+    @unlink($tokenFile);
     _iniciar_sessao($cfg['usuario']);
     return new StatusResponse(201, ['usuario' => $cfg['usuario']]);
 }

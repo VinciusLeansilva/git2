@@ -5,6 +5,9 @@
  */
 declare(strict_types=1);
 
+// Nao registrar argumentos de funcoes (ex.: senhas) nos traces de excecao do log.
+ini_set('zend.exception_ignore_args', '1');
+
 const ERP_APP = true;
 
 ini_set('display_errors', '0');

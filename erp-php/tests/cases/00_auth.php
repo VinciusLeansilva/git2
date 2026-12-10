@@ -13,12 +13,17 @@ test('00_setup_primeiro_acesso', function () {
     st(422, $c->post('/api/setup', ['usuario' => "a\x01b", 'senha' => SENHA]));
     st(422, $c->post('/api/setup', ['usuario' => 'com espaco', 'senha' => SENHA]));
     ok(!is_file("$DATA/config.php"), 'config nao criado em setup invalido');
-    // codigo de instalacao de uso unico (data/setup_token.txt)
+    // codigo de instalacao de uso unico (data/setup_token.txt): sem o arquivo, falha fechada e gera um
+    @unlink("$DATA/setup_token.txt");
+    st(403, $c->post('/api/setup', ['usuario' => USUARIO, 'senha' => SENHA]));
+    ok(is_file("$DATA/setup_token.txt") && strlen(trim(file_get_contents("$DATA/setup_token.txt"))) === 32, 'codigo gerado no servidor');
+    ok(!is_file("$DATA/config.php"), 'config nao criado sem codigo');
     file_put_contents("$DATA/setup_token.txt", "abc123token\n");
     st(403, $c->post('/api/setup', ['usuario' => USUARIO, 'senha' => SENHA]));
     st(403, $c->post('/api/setup', ['usuario' => USUARIO, 'senha' => SENHA, 'codigo' => 'errado']));
     ok(!is_file("$DATA/config.php"), 'config nao criado com codigo invalido');
     $r = st(201, $c->post('/api/setup', ['usuario' => USUARIO, 'senha' => SENHA, 'codigo' => 'abc123token']));
+    clearstatcache();
     ok(!is_file("$DATA/setup_token.txt"), 'codigo de instalacao apagado apos o uso');
     eq(['usuario' => USUARIO], $r->json());
     ok(isset($c->cookies['erp_session']), 'setup ja inicia sessao');
