@@ -1,0 +1,234 @@
+/* =====================================================================
+   atividades-layouts.css — a folha impressa de atividades e provas
+   ---------------------------------------------------------------------
+   Tudo escopado em .al-folha: nada aqui toca o resto do sistema.
+   A folha só aparece na impressão (o #folha fica escondido na tela).
+   Medidas em mm/pt porque o destino é papel A4.
+   ===================================================================== */
+
+/* Página própria (named page): as margens daqui não mexem na folha do
+   aluno nem em outras impressões do sistema. */
+@page al { size: A4; margin: 11mm 12mm 12mm; }
+
+.al-folha{
+  page: al;
+  --al-cor:#2563c9; --al-suave:#dbe7fb; --al-tinta:#1f2937; --al-linha:#9aa3af;
+  color:#111827; background:#fff;
+  font-family:"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  font-size:11pt; line-height:1.45;
+  -webkit-print-color-adjust:exact; print-color-adjust:exact;
+  max-width:186mm; margin:0 auto;
+}
+.al-folha *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.al-folha h1,.al-folha h2,.al-folha h3,.al-folha p,.al-folha figure{margin:0}
+
+/* cor de cada disciplina (as mesmas famílias de cor do sistema) */
+.al-d-fis{--al-cor:#c2570f;--al-suave:#fde5d3}
+.al-d-qui{--al-cor:#0d7a8c;--al-suave:#d3eff3}
+.al-d-bio{--al-cor:#2a8a4a;--al-suave:#d9f0e0}
+.al-d-cie{--al-cor:#1b7f63;--al-suave:#d4efe6}
+.al-d-por{--al-cor:#8b3ec7;--al-suave:#efe2fa}
+.al-d-his{--al-cor:#9a5b1e;--al-suave:#f6e7d3}
+.al-d-fil{--al-cor:#4f46b8;--al-suave:#e3e1f8}
+.al-d-soc{--al-cor:#be3a5a;--al-suave:#fbe0e6}
+.al-d-geral{--al-cor:#334155;--al-suave:#e5e9f0}
+
+/* ---------- desenhos ---------- */
+.al-folha svg{color:var(--al-tinta);display:block;width:100%;height:auto;overflow:visible}
+.al-folha svg .a1{fill:var(--al-suave)}
+.al-folha svg .a2{fill:var(--al-cor)}
+.al-folha svg .a3{fill:#fcd34d}
+.al-folha svg .a4{fill:#fff}
+.al-folha svg .t2{stroke:var(--al-cor)}
+.al-folha svg .m-pele{fill:#f5d0a9}
+.al-folha svg .m-rosa{fill:#f9a8d4}
+.al-folha svg .m-boch{fill:#fca5a5}
+.al-ic{width:13mm;height:13mm;flex:none}
+
+/* O desenho do assunto vem do ilustracoes.js em giz claro (quadro
+   escuro). No papel, cada cor de giz vira a tinta correspondente. CSS
+   vence os atributos de apresentação do SVG, por isso basta isto. */
+.al-ilus svg{max-height:60mm}
+.al-ilus [stroke="#eef2ee"]{stroke:#1f2937}
+.al-ilus [fill="#eef2ee"]{fill:#1f2937}
+.al-ilus [stroke="#f5c542"]{stroke:#a16207}
+.al-ilus [fill="#f5c542"]{fill:#854d0e}
+.al-ilus [stroke="#8ecdf4"]{stroke:#1d6fa5}
+.al-ilus [fill="#8ecdf4"]{fill:#1d6fa5}
+.al-ilus [stroke="#f4a6c0"]{stroke:#b83266}
+.al-ilus [fill="#f4a6c0"]{fill:#b83266}
+.al-ilus [stroke^="rgba(238,242,238"]{stroke:#9ca3af}
+.al-ilus [fill^="rgba(238,242,238"]{fill:rgba(31,41,55,.06)}
+.al-ilus [fill="rgba(245,197,66,.5)"]{fill:#fde68a}
+.al-ilus [fill="rgba(142,205,244,.35)"]{fill:#cfe8fb}
+.al-ilus [fill="rgba(244,166,192,.4)"]{fill:#fbd5e3}
+
+/* ---------- peças comuns ---------- */
+.al-fita-prof{
+  background:#111827;color:#fff;font-weight:700;font-size:9.5pt;letter-spacing:.02em;
+  text-align:center;padding:2mm;border-radius:2mm;margin-bottom:3mm;
+}
+.al-cab{margin-bottom:4mm}
+.al-faixa{
+  display:flex;align-items:center;gap:4mm;padding:3.5mm 4.5mm;border-radius:4mm;
+  background:var(--al-suave);border:1.2pt solid var(--al-cor);
+}
+.al-faixa-txt{flex:1 1 auto;min-width:0}
+.al-disc{font-size:9pt;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--al-cor)}
+.al-titulo{font-size:16pt;line-height:1.2;font-weight:800;color:#111827;margin-top:1mm}
+.al-faixa-ics{display:flex;gap:2.5mm;flex:none}
+.al-faixa-ics .al-ic{width:12mm;height:12mm;background:#fff;border-radius:50%;padding:1.6mm;border:1pt solid var(--al-cor)}
+
+.al-campos{display:grid;grid-template-columns:repeat(12,1fr);gap:2mm 4mm;margin-top:3mm}
+.al-c7{grid-column:span 7}.al-c5{grid-column:span 5}.al-c3{grid-column:span 3}.al-c2{grid-column:span 2}
+.al-campo{display:flex;align-items:flex-end;gap:2mm;min-height:7mm;border-bottom:.8pt solid #4b5563;padding-bottom:.6mm}
+.al-campo-rot{font-size:8.5pt;font-weight:700;color:#374151;white-space:nowrap}
+.al-campo-val{font-size:10pt;flex:1 1 auto;min-width:0}
+.al-selo{
+  flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  width:24mm;min-height:15mm;border:1.4pt solid var(--al-cor);border-radius:3mm;background:#fff;padding:1mm;
+}
+.al-selo-rot{font-size:8pt;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:var(--al-cor)}
+.al-selo-val{font-size:10pt;font-weight:600;min-height:5mm}
+
+.al-h2{font-size:11.5pt;font-weight:800;color:var(--al-cor);margin-bottom:1.5mm;break-after:avoid}
+.al-sub{font-size:9.5pt;color:#374151;margin:1mm 0}
+.al-instr{border-left:1.6mm solid var(--al-cor);background:#f9fafb;padding:2.5mm 3.5mm;border-radius:0 2mm 2mm 0;margin-bottom:4mm}
+.al-instr p{white-space:pre-line;font-size:10pt}
+.al-intro{display:flex;gap:4mm;align-items:stretch;margin-bottom:2mm}
+.al-intro .al-instr{flex:1 1 auto;margin-bottom:0}
+.al-observe{flex:0 0 68mm;border:1pt dashed var(--al-cor);border-radius:3mm;padding:2mm;text-align:center;break-inside:avoid;margin-bottom:4mm}
+.al-intro .al-observe{margin-bottom:0}
+.al-observe figcaption{font-size:8.5pt;color:#4b5563;font-style:italic;margin-top:1mm}
+
+/* questões */
+.al-q{break-inside:avoid;margin:0 0 4.5mm;padding-top:1mm}
+.al-q-cab{display:flex;align-items:center;gap:2.5mm;margin-bottom:1.5mm}
+.al-q-num{
+  display:inline-grid;place-items:center;min-width:8mm;height:8mm;padding:0 1.5mm;border-radius:4mm;
+  background:var(--al-cor);color:#fff;font-weight:800;font-size:11pt;
+}
+.al-q-rot{font-size:9pt;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--al-cor);order:-1}
+.al-q-cab .al-q-ic{order:-2}
+.al-q-pts{margin-left:auto;font-size:8.5pt;font-weight:700;color:#4b5563;border:.8pt solid #9ca3af;border-radius:3mm;padding:.4mm 2.2mm;white-space:nowrap}
+.al-q-ic{width:9mm;height:9mm}
+.al-q-enun{white-space:pre-line;font-size:11pt}
+.al-linhas{margin-top:1.5mm}
+.al-linhas span{display:block;height:8.5mm;border-bottom:.7pt solid var(--al-linha)}
+.al-desenho{
+  position:relative;height:42mm;margin-top:2mm;border:1pt dashed #6b7280;border-radius:3mm;
+  background-image:radial-gradient(#d1d5db .5pt,transparent .6pt);background-size:5mm 5mm;
+}
+.al-desenho-ic{position:absolute;left:2mm;top:2mm;width:7mm;height:7mm}
+.al-desenho-rot{position:absolute;left:10.5mm;top:3mm;font-size:8.5pt;color:#6b7280;font-style:italic;background:#fff;padding:0 1mm}
+.al-gab{margin-top:2mm;padding:2mm 3mm;border-radius:2mm;background:#ecfdf5;border:1pt solid #10b981}
+.al-gab strong{display:block;font-size:8.5pt;text-transform:uppercase;letter-spacing:.04em;color:#047857}
+.al-gab p{white-space:pre-line;font-size:10pt}
+
+.al-quadro{border:1pt solid #d1d5db;border-radius:3mm;padding:3mm;margin-bottom:4mm;break-inside:avoid;background:#fff}
+.al-tabela{width:100%;border-collapse:collapse;font-size:9.5pt}
+.al-tabela th{background:var(--al-suave);color:#111827;text-align:left;padding:1.5mm 2mm;border:.8pt solid #9ca3af}
+.al-tabela td{border:.8pt solid #9ca3af;height:11mm;padding:1mm 2mm;vertical-align:top}
+.al-td-num{width:16mm;text-align:center;font-weight:800;color:var(--al-cor);font-size:12pt;vertical-align:middle!important}
+
+.al-plan{margin-top:6mm;padding-top:3mm;border-top:2pt solid #111827}
+.al-plan-bloco{break-inside:avoid;margin-bottom:3mm;padding:2.5mm 3mm;border:1pt solid #d1d5db;border-radius:2mm}
+.al-plan-bloco h3{font-size:10pt;margin-bottom:1mm}
+.al-plan-bloco p{white-space:pre-line;font-size:9.5pt}
+
+.al-rodape{display:flex;align-items:center;gap:3mm;margin-top:5mm;padding-top:2.5mm;border-top:1pt dashed #9ca3af;break-inside:avoid}
+.al-rodape-masc{width:10mm;flex:none}
+.al-rodape p{font-size:9.5pt;font-style:italic;color:#374151}
+
+/* ---------- ILUSTRADA (anos iniciais) ---------- */
+.al-ilustrada{font-size:13pt;font-family:"Trebuchet MS","Segoe UI",Verdana,sans-serif}
+.al-kid-topo{display:flex;align-items:flex-start;gap:3mm;margin-bottom:3mm}
+.al-kid-masc{width:27mm;flex:none}
+.al-kid-balao{
+  position:relative;flex:1 1 auto;background:var(--al-suave);border:1.5pt solid var(--al-cor);
+  border-radius:7mm;padding:4mm 6mm;margin-top:3mm;
+}
+.al-kid-balao::before{
+  content:"";position:absolute;left:-4.2mm;top:10mm;width:7mm;height:7mm;background:var(--al-suave);
+  border-left:1.5pt solid var(--al-cor);border-bottom:1.5pt solid var(--al-cor);transform:rotate(45deg);
+}
+.al-ilustrada .al-titulo{font-size:20pt}
+.al-kid-instr{white-space:pre-line;font-size:12pt;margin-top:1.5mm}
+.al-kid-campos{margin-bottom:4mm}
+.al-kid-campos .al-campo-rot{font-size:11pt}
+.al-ilustrada .al-observe{max-width:110mm;margin:0 auto 5mm;border-width:1.5pt;border-style:solid;border-radius:6mm}
+.al-kid-card{border:1.5pt solid var(--al-cor);border-radius:6mm;padding:3.5mm 4.5mm;background:#fff}
+.al-kid-c0{background:#fff}
+.al-kid-c1{background:#fffbeb;border-color:#d97706}
+.al-kid-c2{background:#f0f9ff;border-color:#0284c7}
+.al-kid-c3{background:#fdf2f8;border-color:#db2777}
+.al-ilustrada .al-q-num{min-width:10mm;height:10mm;border-radius:5mm;font-size:14pt}
+.al-ilustrada .al-q-ic{width:13mm;height:13mm}
+.al-ilustrada .al-q-enun{font-size:13.5pt;line-height:1.5}
+.al-linhas-kid span{
+  height:11mm;border-bottom:1.2pt solid #6b7280;
+  background:linear-gradient(transparent calc(50% - .4pt),#d1d5db calc(50% - .4pt),#d1d5db calc(50% + .4pt),transparent calc(50% + .4pt));
+}
+.al-ilustrada .al-desenho{height:55mm;background-color:#fff;border-radius:5mm}
+.al-ilustrada .al-desenho-rot{font-size:11pt;font-style:normal;font-weight:700;color:var(--al-cor)}
+.al-autoav{border:1.5pt solid var(--al-cor);border-radius:6mm;padding:4mm;break-inside:avoid;margin-top:2mm}
+.al-autoav-g{display:grid;grid-template-columns:repeat(3,1fr);gap:4mm;text-align:center}
+.al-autoav-op{display:flex;flex-direction:column;align-items:center;gap:1.5mm;font-weight:700;font-size:11.5pt}
+.al-cara{width:18mm}
+.al-marca{display:block;width:7mm;height:7mm;border:1.5pt solid #374151;border-radius:1.5mm}
+
+/* ---------- LABORATÓRIO ---------- */
+.al-faixa-lab{background-image:linear-gradient(var(--al-suave),var(--al-suave)),repeating-linear-gradient(0deg,transparent 0 4mm,rgba(0,0,0,.05) 4mm 4.2mm);background-blend-mode:multiply}
+.al-lab-duo{display:grid;grid-template-columns:1fr 1fr;gap:4mm}
+.al-lab-duo .al-quadro{margin-bottom:4mm}
+.al-ferr-g{display:flex;flex-wrap:wrap;gap:3mm 6mm;justify-content:space-around}
+.al-ferr-i{display:flex;flex-direction:column;align-items:center;gap:1mm;font-size:8.5pt;font-weight:600;width:22mm;text-align:center}
+.al-ferr-i .al-ic{width:15mm;height:15mm}
+.al-obs-lab .al-observe{border:0;margin:0 auto;max-width:105mm}
+.al-sep{margin-top:2mm;padding-bottom:1mm;border-bottom:1.2pt solid var(--al-cor);margin-bottom:3mm}
+.al-laboratorio .al-q{border-left:1.2mm solid var(--al-suave);padding-left:3mm}
+
+/* ---------- LINHA DO TEMPO ---------- */
+.al-faixa-perg{background:#fdf6e3;border-style:double;border-width:3pt}
+.al-instr-perg{background:#fdf6e3}
+.al-tempo{margin:1mm 0 4mm;break-inside:avoid}
+.al-linha .al-observe{max-width:100mm;margin:0 auto 4mm}
+.al-ficha{border:1pt solid #d6c4a8;border-radius:3mm;padding:3mm;background:#fffdf7}
+.al-ficha-lado{display:grid;grid-template-columns:repeat(3,1fr);gap:2mm 4mm;margin:2mm 0 1mm}
+.al-tabela-duo td{height:12mm}
+
+/* ---------- ESTAÇÕES ---------- */
+.al-cartoes{display:grid;grid-template-columns:1fr 1fr;gap:0}
+.al-cartao{
+  position:relative;margin:0;padding:6mm 4mm 4mm;border:1.2pt dashed #6b7280;
+  min-height:62mm;background:#fff;
+}
+.al-cartao .al-q-cab{border-bottom:1pt solid var(--al-suave);padding-bottom:1.5mm}
+.al-cartao .al-q-ic{width:12mm;height:12mm}
+.al-tesoura{position:absolute;left:1mm;top:.6mm;width:5mm;height:5mm;transform:rotate(-90deg)}
+.al-estacoes .al-quadro{margin-top:5mm}
+
+/* ---------- TRILHA ---------- */
+.al-regras{display:flex;gap:4mm;align-items:flex-start}
+.al-regras-ic{width:14mm;height:14mm;margin-top:1mm}
+.al-tabuleiro{border:1.5pt solid var(--al-cor);border-radius:5mm;padding:3mm;margin-bottom:5mm;background:#fff;break-inside:avoid}
+.al-casas .al-q{border-bottom:.8pt dashed #d1d5db;padding-bottom:1mm}
+.al-tempo + .al-observe,.al-ficha{break-inside:avoid}
+
+/* ---------- COMPACTA ---------- */
+.al-compacta{font-size:10pt}
+.al-faixa-mini{padding:2mm 3mm}
+.al-faixa-mini .al-titulo{font-size:13pt}
+.al-faixa-mini .al-faixa-ics .al-ic{width:9mm;height:9mm;padding:1.2mm}
+.al-instr-mini{padding:1.5mm 3mm}
+.al-colunas{column-count:2;column-gap:7mm;column-rule:.6pt solid #e5e7eb}
+.al-colunas .al-q-enun{font-size:10pt}
+.al-colunas .al-linhas span{height:7mm}
+.al-colunas .al-desenho{height:32mm}
+
+/* ---------- impressão ---------- */
+@media print{
+  body.imprimindo-al{background:#fff!important}
+  body.imprimindo-al #folha{display:block!important;padding:0!important;margin:0!important;background:#fff!important;color:#111827!important}
+  .al-folha{max-width:none}
+}
