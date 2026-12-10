@@ -117,7 +117,9 @@ def init_db(conn: sqlite3.Connection) -> None:
 
 def connect() -> sqlite3.Connection:
     path = db_path()
-    conn = sqlite3.connect(path)
+    # check_same_thread=False: FastAPI pode abrir a conexao (dependencia) e usa-la
+    # (endpoint sync) em threads diferentes do threadpool; cada request tem sua propria conexao.
+    conn = sqlite3.connect(path, check_same_thread=False, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     with _lock:
