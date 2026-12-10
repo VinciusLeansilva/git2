@@ -1,0 +1,810 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ERP de Controladoria</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#1f2937;--muted:#6b7280;--line:#e5e7eb;--pri:#1e3a5f;--pri2:#2b5283;--ok:#15803d;--warn:#b45309;--err:#b91c1c;--info:#1d4ed8;--side:#16263d;--radius:8px}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+a{color:var(--pri2)}
+.layout{display:flex;min-height:100vh}
+nav.side{width:230px;flex:0 0 230px;background:var(--side);color:#cbd5e1;padding:16px 0;position:sticky;top:0;height:100vh;overflow:auto}
+nav.side h1{font-size:16px;margin:0 18px 16px;color:#fff;letter-spacing:.3px}
+nav.side h1 small{display:block;font-weight:400;color:#94a3b8;font-size:12px}
+nav.side button{display:block;width:100%;text-align:left;background:none;border:0;color:inherit;padding:9px 18px;font-size:14px;cursor:pointer;border-left:3px solid transparent}
+nav.side button:hover{background:#1f3452;color:#fff}
+nav.side button[aria-current="page"]{background:#22395a;color:#fff;border-left-color:#60a5fa}
+main{flex:1;padding:22px 26px;min-width:0}
+main h2{margin:0 0 16px;font-size:20px}
+h3{font-size:15px;margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:16px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
+.kpi .lbl{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.4px}
+.kpi .val{font-size:22px;font-weight:600;margin-top:4px}
+.kpi .sub{color:var(--muted);font-size:12px}
+.kpi.alert .val{color:var(--err)}
+form .grid,.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 14px}
+label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:3px}
+label.chk{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-size:13px}
+input,select,textarea{font:inherit;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:var(--ink);min-width:0}
+input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible{outline:2px solid #60a5fa;outline-offset:1px}
+.hint{font-size:11px;color:var(--muted)}
+input:invalid:not(:placeholder-shown){border-color:var(--err)}
+button.btn{font:inherit;padding:7px 14px;border-radius:6px;border:1px solid var(--pri);background:var(--pri);color:#fff;cursor:pointer}
+button.btn:hover{background:var(--pri2)}
+button.btn.sec{background:#fff;color:var(--pri)}
+button.btn.sec:hover{background:#eef2f7}
+button.btn.danger{background:#fff;color:var(--err);border-color:var(--err)}
+button.btn.sm{padding:3px 9px;font-size:12px}
+button[disabled]{opacity:.5;cursor:not-allowed}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+.tbl-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{background:#f8fafc;font-weight:600;color:#374151;white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.late td{background:#fef2f2;color:var(--err)}
+tfoot td{font-weight:600;background:#f8fafc}
+td .actions{margin:0;gap:4px}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;letter-spacing:.3px}
+.b-DISPONIVEL,.b-PAGO,.b-GERADA{background:#dcfce7;color:var(--ok)}
+.b-EMPRESTADA,.b-ABERTO{background:#dbeafe;color:var(--info)}
+.b-MANUTENCAO{background:#fef3c7;color:var(--warn)}
+.b-BAIXADA,.b-CANCELADO,.b-CANCELADA{background:#e5e7eb;color:#4b5563}
+.b-ATRASADA{background:#fee2e2;color:var(--err)}
+.balance{font-weight:600;padding:6px 10px;border-radius:6px;display:inline-block}
+.balance.ok{background:#dcfce7;color:var(--ok)}
+.balance.bad{background:#fee2e2;color:var(--err)}
+.empty{color:var(--muted);font-style:italic;padding:10px 0}
+#toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:1000;max-width:380px}
+.toast{padding:10px 14px;border-radius:6px;color:#fff;background:#334155;box-shadow:0 4px 12px rgba(0,0,0,.2);white-space:pre-line}
+.toast.err{background:var(--err)}.toast.ok{background:var(--ok)}
+dialog{border:0;border-radius:10px;padding:0;max-width:min(900px,95vw);width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(15,23,42,.5)}
+dialog header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+dialog header h3{margin:0}
+dialog .body{padding:16px;max-height:70vh;overflow:auto}
+pre.xml{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:6px;font-size:12px;overflow:auto;white-space:pre}
+.row-line{display:grid;grid-template-columns:2fr 1.4fr 70px 1fr auto;gap:8px;align-items:end;margin-bottom:6px}
+.row-line.nfe{grid-template-columns:3fr 1fr 1fr auto}
+.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:12px}
+.muted{color:var(--muted)}
+.right{text-align:right}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:800px){
+ .layout{flex-direction:column}
+ nav.side{width:100%;height:auto;position:static;display:flex;flex-wrap:wrap;padding:8px}
+ nav.side h1{width:100%;margin:4px 8px 8px}
+ nav.side button{width:auto;border-left:0;border-bottom:2px solid transparent;padding:6px 10px}
+ nav.side button[aria-current="page"]{border-bottom-color:#60a5fa}
+ main{padding:14px}
+ .row-line,.row-line.nfe{grid-template-columns:1fr 1fr}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="side" aria-label="Módulos">
+    <h1>ERP Controladoria<small>Gestão contábil e fiscal</small></h1>
+    <div id="nav"></div>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<div id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+<dialog id="modal" aria-labelledby="modal-title">
+  <header><h3 id="modal-title"></h3><button class="btn sec sm" type="button" id="modal-close" aria-label="Fechar">Fechar</button></header>
+  <div class="body" id="modal-body"></div>
+</dialog>
+<script>
+'use strict';
+/* ---------- utilidades ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+    else if (k === 'value') n.value = v;
+    else if (v === true) n.setAttribute(k, '');
+    else n.setAttribute(k, String(v));
+  }
+  for (const k of kids.flat()) {
+    if (k === null || k === undefined || k === false) continue;
+    n.appendChild(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+  return n;
+}
+const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const money = c => (c === null || c === undefined || c === '') ? '—' : BRL.format(Number(c) / 100);
+function toCents(v) {
+  if (v === null || v === undefined) return 0;
+  let s = String(v).trim().replace(/[R$\s]/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+}
+const centsToInput = c => (c === null || c === undefined) ? '' : (Number(c) / 100).toFixed(2).replace('.', ',');
+function fmtDate(s) {
+  if (!s) return '—';
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(String(s));
+  if (!m) return String(s);
+  return `${m[3]}/${m[2]}/${m[1]}` + (m[4] ? ` ${m[4]}:${m[5]}` : '');
+}
+const today = () => new Date().toISOString().slice(0, 10);
+const firstOfMonth = () => today().slice(0, 8) + '01';
+const digits = s => String(s || '').replace(/\D/g, '');
+function fmtDoc(v) {
+  const d = digits(v);
+  if (d.length === 11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+  if (d.length === 14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+  return String(v || '');
+}
+function maskDoc(input) {
+  input.addEventListener('input', () => {
+    const d = digits(input.value).slice(0, 14);
+    let o;
+    if (d.length <= 11) o = d.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/(\d{3})\.(\d{3})\.(\d{3})(\d{1,2})/, '$1.$2.$3-$4');
+    else o = d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{0,2})/, '$1.$2.$3/$4-$5');
+    input.value = o;
+  });
+  return input;
+}
+function maskDigits(input, max) {
+  input.addEventListener('input', () => { input.value = digits(input.value).slice(0, max); });
+  return input;
+}
+function toast(msg, kind = '') {
+  const t = el('div', { class: 'toast ' + kind, role: kind === 'err' ? 'alert' : null }, msg);
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), kind === 'err' ? 7000 : 3500);
+}
+function errText(body, status) {
+  if (!body) return `Erro HTTP ${status}`;
+  const d = body.detail;
+  if (Array.isArray(d)) return d.map(e => {
+    const loc = Array.isArray(e.loc) ? e.loc.filter(x => x !== 'body').join('.') : '';
+    return (loc ? loc + ': ' : '') + (e.msg || JSON.stringify(e));
+  }).join('\n');
+  if (typeof d === 'string') return d;
+  if (d) return JSON.stringify(d);
+  return `Erro HTTP ${status}`;
+}
+async function api(path, opts = {}) {
+  const init = { method: opts.method || 'GET', headers: {} };
+  if (opts.body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
+  let res;
+  try { res = await fetch('/api' + path, init); }
+  catch (e) { toast('Falha de conexão com o servidor.', 'err'); throw e; }
+  const ct = res.headers.get('content-type') || '';
+  let body = null;
+  if (res.status !== 204) body = ct.includes('json') ? await res.json().catch(() => null) : await res.text();
+  if (!res.ok) {
+    const msg = typeof body === 'string' ? (body || `Erro HTTP ${res.status}`) : errText(body, res.status);
+    if (!opts.quiet) toast(msg, 'err');
+    const err = new Error(msg); err.status = res.status; throw err;
+  }
+  return body;
+}
+const asList = r => Array.isArray(r) ? r : (r && (r.items || r.data || r.linhas || r.results)) || [];
+const qs = o => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== '' && v !== null && v !== undefined) p.set(k, v); const s = p.toString(); return s ? '?' + s : ''; };
+const badge = s => el('span', { class: 'badge b-' + s }, s);
+
+function field(label, input, hint) {
+  if (!input.id) input.id = 'f' + Math.random().toString(36).slice(2, 9);
+  const l = el('label', { for: input.id }, label, input);
+  if (hint) { const h = el('span', { class: 'hint', id: input.id + '-h' }, hint); input.setAttribute('aria-describedby', h.id); l.appendChild(h); }
+  return l;
+}
+const inp = (name, attrs = {}) => el('input', Object.assign({ name, placeholder: ' ' }, attrs));
+function sel(name, options, attrs = {}) {
+  const s = el('select', Object.assign({ name }, attrs));
+  for (const o of options) {
+    const [v, t] = Array.isArray(o) ? o : [o, o];
+    s.appendChild(el('option', { value: v }, t));
+  }
+  return s;
+}
+function formData(form) {
+  const o = {};
+  for (const e of form.elements) {
+    if (!e.name) continue;
+    if (e.type === 'checkbox') o[e.name] = e.checked;
+    else o[e.name] = e.value.trim();
+  }
+  return o;
+}
+function table(cols, rows, opts = {}) {
+  if (!rows.length) return el('p', { class: 'empty' }, opts.empty || 'Nenhum registro.');
+  const thead = el('thead', null, el('tr', null, cols.map(c => el('th', { class: c.num ? 'num' : null, scope: 'col' }, c.h))));
+  const tbody = el('tbody', null, rows.map(r => {
+    const tr = el('tr', { class: opts.rowClass ? opts.rowClass(r) : null }, cols.map(c => {
+      let v = c.f ? c.f(r) : r[c.k];
+      if (v === null || v === undefined) v = '—';
+      return el('td', { class: c.num ? 'num' : null }, v);
+    }));
+    return tr;
+  }));
+  const t = el('table', null, thead, tbody);
+  if (opts.foot) t.appendChild(el('tfoot', null, opts.foot));
+  return el('div', { class: 'tbl-wrap' }, t);
+}
+function openModal(title, content) {
+  $('#modal-title').textContent = title;
+  const b = $('#modal-body'); b.replaceChildren(content);
+  $('#modal').showModal();
+}
+$('#modal-close').addEventListener('click', () => $('#modal').close());
+async function run(btn, fn) {
+  if (btn) btn.disabled = true;
+  try { return await fn(); } catch (e) { /* toast já exibido */ } finally { if (btn) btn.disabled = false; }
+}
+function submitter(form, fn) {
+  form.addEventListener('submit', ev => { ev.preventDefault(); const b = form.querySelector('button[type=submit]'); run(b, () => fn(formData(form), form)); });
+  return form;
+}
+
+/* ---------- cache de cadastros ---------- */
+const cache = {};
+async function load(key, path) { cache[key] = asList(await api(path)); return cache[key]; }
+const contaLabel = c => `${c.codigo} — ${c.nome}`;
+const byId = (list, id) => (list || []).find(x => String(x.id) === String(id));
+
+/* ---------- navegação ---------- */
+const SECTIONS = [
+  ['painel', 'Painel', renderPainel], ['empresa', 'Empresa', renderEmpresa], ['parceiros', 'Parceiros', renderParceiros],
+  ['produtos', 'Produtos', renderProdutos], ['contas', 'Plano de contas & CC', renderContas], ['lancamentos', 'Lançamentos', renderLancamentos],
+  ['titulos', 'Contas a pagar/receber', renderTitulos], ['relatorios', 'Relatórios', renderRelatorios], ['nfe', 'NF-e', renderNfe],
+  ['ferramentas', 'Ferramentas', renderFerramentas], ['colaboradores', 'Colaboradores', renderColaboradores], ['depreciacao', 'Depreciação', renderDepreciacao],
+];
+const nav = $('#nav');
+for (const [id, label] of SECTIONS) nav.appendChild(el('button', { type: 'button', 'data-sec': id, onclick: () => { location.hash = id; } }, label));
+async function route() {
+  const id = (location.hash || '#painel').slice(1);
+  const sec = SECTIONS.find(s => s[0] === id) || SECTIONS[0];
+  for (const b of nav.querySelectorAll('button')) {
+    if (b.dataset.sec === sec[0]) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  const main = $('#main');
+  main.replaceChildren(el('h2', null, sec[1]), el('p', { class: 'muted' }, 'Carregando…'));
+  document.title = sec[1] + ' · ERP de Controladoria';
+  const box = el('div');
+  try { await sec[2](box); } catch (e) { box.appendChild(el('p', { class: 'empty' }, 'Não foi possível carregar os dados.')); }
+  main.replaceChildren(el('h2', null, sec[1]), box);
+}
+window.addEventListener('hashchange', route);
+
+/* ---------- Painel ---------- */
+async function renderPainel(box) {
+  const safe = p => api(p, { quiet: true }).then(asList).catch(() => []);
+  const [rec, pag, ferr, atras, nfes] = await Promise.all([
+    safe('/titulos?tipo=RECEBER&status=ABERTO'), safe('/titulos?tipo=PAGAR&status=ABERTO'),
+    safe('/ferramentas'), safe('/ferramentas/alertas/atrasadas?data=' + today()), safe('/nfe')]);
+  const sum = l => l.reduce((a, t) => a + (Number(t.valor_cents) || 0), 0);
+  const kpi = (lbl, val, sub, alert) => el('div', { class: 'kpi' + (alert ? ' alert' : '') }, el('div', { class: 'lbl' }, lbl), el('div', { class: 'val' }, val), el('div', { class: 'sub' }, sub));
+  const emp = ferr.filter(f => f.status === 'EMPRESTADA').length;
+  box.append(el('div', { class: 'kpis' },
+    kpi('A receber (aberto)', money(sum(rec)), `${rec.length} título(s)`),
+    kpi('A pagar (aberto)', money(sum(pag)), `${pag.length} título(s)`),
+    kpi('Ferramentas emprestadas', String(emp), `de ${ferr.length} cadastradas`),
+    kpi('Devoluções atrasadas', String(atras.length), atras.length ? 'Verifique a aba Ferramentas' : 'Nenhum atraso', atras.length > 0)));
+  if (atras.length) box.append(el('div', { class: 'card' }, el('h3', null, 'Ferramentas em atraso'),
+    table([{ h: 'Código', f: r => r.codigo_patrimonial || r.ferramenta_codigo || r.ferramenta_id }, { h: 'Descrição', f: r => r.descricao || r.ferramenta_descricao },
+      { h: 'Colaborador', f: r => r.colaborador_nome || r.colaborador || r.colaborador_id }, { h: 'Previsão', f: r => fmtDate(r.previsao_devolucao) }], atras, { rowClass: () => 'late' })));
+  const ult = nfes.slice().sort((a, b) => (b.id || 0) - (a.id || 0)).slice(0, 5);
+  box.append(el('div', { class: 'card' }, el('h3', null, 'Últimas NF-e'), nfeTable(ult)));
+}
+
+/* ---------- Empresa ---------- */
+async function renderEmpresa(box) {
+  let e = {};
+  try { e = (await api('/empresa', { quiet: true })) || {}; } catch (_) { box.append(el('p', { class: 'muted' }, 'Empresa ainda não configurada.')); }
+  const f = el('form', { class: 'card', 'aria-label': 'Dados da empresa' });
+  const v = k => e[k] ?? '';
+  f.append(el('div', { class: 'grid' },
+    field('CNPJ *', maskDoc(inp('cnpj', { value: fmtDoc(v('cnpj')), required: true, inputmode: 'numeric', maxlength: 18 })), '00.000.000/0000-00'),
+    field('Inscrição estadual', inp('ie', { value: v('ie') })),
+    field('Razão social *', inp('razao_social', { value: v('razao_social'), required: true })),
+    field('Nome fantasia', inp('nome_fantasia', { value: v('nome_fantasia') })),
+    field('CRT', sel('crt', [['1', '1 — Simples Nacional'], ['2', '2 — Simples (excesso)'], ['3', '3 — Regime normal']]), 'Código de regime tributário'),
+    field('Logradouro', inp('logradouro', { value: v('logradouro') })), field('Número', inp('numero', { value: v('numero') })),
+    field('Bairro', inp('bairro', { value: v('bairro') })),
+    field('Cód. município (IBGE)', maskDigits(inp('cod_municipio', { value: v('cod_municipio'), inputmode: 'numeric', pattern: '\\d{7}' }), 7), '7 dígitos'),
+    field('Município', inp('municipio', { value: v('municipio') })),
+    field('UF', inp('uf', { value: v('uf'), maxlength: 2, pattern: '[A-Za-z]{2}' })),
+    field('CEP', maskDigits(inp('cep', { value: v('cep'), inputmode: 'numeric', pattern: '\\d{8}' }), 8), '8 dígitos'),
+    field('Série NF-e', inp('serie_nfe', { value: v('serie_nfe') || 1, type: 'number', min: 0 })),
+    field('Próximo nº NF-e', inp('prox_numero_nfe', { value: v('prox_numero_nfe') || 1, type: 'number', min: 1 }))),
+    el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Salvar empresa')));
+  if (e.crt) f.elements.crt.value = String(e.crt);
+  submitter(f, async d => {
+    d.cnpj = digits(d.cnpj); d.uf = d.uf.toUpperCase(); d.crt = Number(d.crt);
+    d.serie_nfe = Number(d.serie_nfe); d.prox_numero_nfe = Number(d.prox_numero_nfe);
+    await api('/empresa', { method: 'PUT', body: d }); toast('Empresa salva.', 'ok');
+  });
+  box.append(f);
+}
+
+/* ---------- CRUD genérico ---------- */
+async function crud(box, cfg) {
+  const formCard = el('div', { class: 'card' });
+  const listCard = el('div', { class: 'card' });
+  let editing = null;
+  const refresh = async () => {
+    const rows = asList(await api(cfg.path));
+    const cols = cfg.cols.concat([{ h: 'Ações', f: r => el('div', { class: 'actions' },
+      el('button', { class: 'btn sec sm', type: 'button', onclick: () => { editing = r; build(); formCard.scrollIntoView({ behavior: 'smooth' }); } }, 'Editar'),
+      cfg.noDelete ? null : el('button', { class: 'btn danger sm', type: 'button', onclick: ev => {
+        if (!confirm('Excluir este registro?')) return;
+        run(ev.target, async () => { await api(`${cfg.path}/${r.id}`, { method: 'DELETE' }); toast('Registro excluído.', 'ok'); refresh(); });
+      } }, 'Excluir')) }]);
+    listCard.replaceChildren(el('h3', null, cfg.listTitle || 'Cadastrados'), table(cols, rows));
+  };
+  const build = () => {
+    const f = el('form', { 'aria-label': cfg.title });
+    f.append(el('h3', null, (editing ? 'Editar ' : 'Novo ') + cfg.title), el('div', { class: 'grid' }, cfg.fields(editing || {})),
+      el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, editing ? 'Salvar alterações' : 'Cadastrar'),
+        editing ? el('button', { class: 'btn sec', type: 'button', onclick: () => { editing = null; build(); } }, 'Cancelar edição') : null));
+    if (cfg.after) cfg.after(f, editing || {});
+    submitter(f, async d => {
+      const body = cfg.toBody(d);
+      if (editing) await api(`${cfg.path}/${editing.id}`, { method: 'PUT', body });
+      else await api(cfg.path, { method: 'POST', body });
+      toast(editing ? 'Alterações salvas.' : 'Cadastro realizado.', 'ok');
+      editing = null; build(); refresh();
+    });
+    formCard.replaceChildren(f);
+  };
+  build(); await refresh();
+  box.append(formCard, listCard);
+}
+
+function renderParceiros(box) {
+  return crud(box, {
+    path: '/parceiros', title: 'parceiro',
+    cols: [{ h: 'Tipo', k: 'tipo' }, { h: 'CPF/CNPJ', f: r => fmtDoc(r.cpf_cnpj) }, { h: 'Nome', k: 'nome' }, { h: 'Município/UF', f: r => [r.municipio, r.uf].filter(Boolean).join('/') }, { h: 'E-mail', k: 'email' }],
+    fields: p => [
+      field('Tipo', sel('tipo', ['CLIENTE', 'FORNECEDOR', 'AMBOS'])),
+      field('CPF/CNPJ *', maskDoc(inp('cpf_cnpj', { value: fmtDoc(p.cpf_cnpj), required: true, inputmode: 'numeric', maxlength: 18 })), 'CPF 000.000.000-00 ou CNPJ 00.000.000/0000-00'),
+      field('Nome / Razão social *', inp('nome', { value: p.nome ?? '', required: true })),
+      field('Inscrição estadual', inp('ie', { value: p.ie ?? '' })),
+      field('Indicador IE', sel('ind_ie_dest', [['9', '9 — Não contribuinte'], ['1', '1 — Contribuinte ICMS'], ['2', '2 — Isento']])),
+      field('Logradouro', inp('logradouro', { value: p.logradouro ?? '' })), field('Número', inp('numero', { value: p.numero ?? '' })),
+      field('Bairro', inp('bairro', { value: p.bairro ?? '' })),
+      field('Cód. município (IBGE)', maskDigits(inp('cod_municipio', { value: p.cod_municipio ?? '', inputmode: 'numeric' }), 7), '7 dígitos'),
+      field('Município', inp('municipio', { value: p.municipio ?? '' })), field('UF', inp('uf', { value: p.uf ?? '', maxlength: 2 })),
+      field('CEP', maskDigits(inp('cep', { value: p.cep ?? '', inputmode: 'numeric' }), 8), '8 dígitos'),
+      field('E-mail', inp('email', { value: p.email ?? '', type: 'email' }))],
+    after: (f, p) => { if (p.tipo) f.elements.tipo.value = p.tipo; if (p.ind_ie_dest) f.elements.ind_ie_dest.value = String(p.ind_ie_dest); },
+    toBody: d => Object.assign(d, { cpf_cnpj: digits(d.cpf_cnpj), uf: d.uf.toUpperCase(), ind_ie_dest: Number(d.ind_ie_dest), email: d.email || null }),
+  });
+}
+
+function renderProdutos(box) {
+  return crud(box, {
+    path: '/produtos', title: 'produto',
+    cols: [{ h: 'Código', k: 'codigo' }, { h: 'Descrição', k: 'descricao' }, { h: 'NCM', k: 'ncm' }, { h: 'CFOP', k: 'cfop' }, { h: 'Un.', k: 'unidade' }, { h: 'Preço', num: true, f: r => money(r.preco_cents) }],
+    fields: p => [
+      field('Código *', inp('codigo', { value: p.codigo ?? '', required: true })),
+      field('Descrição *', inp('descricao', { value: p.descricao ?? '', required: true })),
+      field('NCM *', maskDigits(inp('ncm', { value: p.ncm ?? '', required: true, inputmode: 'numeric', pattern: '\\d{8}' }), 8), '8 dígitos, ex.: 82055900'),
+      field('CFOP *', maskDigits(inp('cfop', { value: p.cfop ?? '5102', required: true, inputmode: 'numeric', pattern: '[1-7]\\d{3}' }), 4), '4 dígitos, ex.: 5102 (venda dentro do estado)'),
+      field('Unidade', inp('unidade', { value: p.unidade ?? 'UN', maxlength: 6 })),
+      field('Preço (R$) *', inp('preco', { value: centsToInput(p.preco_cents), required: true, inputmode: 'decimal' }), 'ex.: 1.234,56'),
+      field('CST/CSOSN ICMS', inp('cst_icms', { value: p.cst_icms ?? '00' }), 'ex.: 00, 40, 102'),
+      field('Alíq. ICMS (%)', inp('aliq_icms', { value: p.aliq_icms ?? 18, type: 'number', step: '0.01', min: 0 })),
+      field('CST PIS', inp('cst_pis', { value: p.cst_pis ?? '01' })),
+      field('Alíq. PIS (%)', inp('aliq_pis', { value: p.aliq_pis ?? 1.65, type: 'number', step: '0.01', min: 0 })),
+      field('CST COFINS', inp('cst_cofins', { value: p.cst_cofins ?? '01' })),
+      field('Alíq. COFINS (%)', inp('aliq_cofins', { value: p.aliq_cofins ?? 7.6, type: 'number', step: '0.01', min: 0 }))],
+    toBody: d => {
+      const c = toCents(d.preco); if (Number.isNaN(c)) { toast('Preço inválido.', 'err'); throw new Error('preço inválido'); }
+      const b = Object.assign({}, d, { preco_cents: c, aliq_icms: Number(d.aliq_icms), aliq_pis: Number(d.aliq_pis), aliq_cofins: Number(d.aliq_cofins) });
+      delete b.preco; return b;
+    },
+  });
+}
+
+/* ---------- Plano de contas & CC ---------- */
+async function renderContas(box) {
+  const a = el('div'), b = el('div');
+  box.append(a, b);
+  await crud(a, {
+    path: '/contas', title: 'conta contábil', listTitle: 'Plano de contas',
+    cols: [{ h: 'Código', k: 'codigo' }, { h: 'Nome', k: 'nome' }, { h: 'Tipo', k: 'tipo' }, { h: 'Natureza', k: 'natureza' }, { h: 'Analítica', f: r => r.analitica ? 'Sim' : 'Não (sintética)' }],
+    fields: c => [
+      field('Código *', inp('codigo', { value: c.codigo ?? '', required: true, pattern: '[0-9.]+' }), 'ex.: 1.1.01'),
+      field('Nome *', inp('nome', { value: c.nome ?? '', required: true })),
+      field('Tipo', sel('tipo', ['ATIVO', 'PASSIVO', 'PL', 'RECEITA', 'DEDUCAO', 'CUSTO', 'DESPESA'])),
+      field('Natureza', sel('natureza', [['D', 'D — Devedora'], ['C', 'C — Credora']])),
+      el('label', { class: 'chk' }, el('input', { type: 'checkbox', name: 'analitica', checked: c.id ? !!c.analitica : true }), 'Conta analítica (aceita lançamentos)')],
+    after: (f, c) => { if (c.tipo) f.elements.tipo.value = c.tipo; if (c.natureza) f.elements.natureza.value = c.natureza; },
+    toBody: d => d,
+  });
+  await crud(b, {
+    path: '/centros-custo', title: 'centro de custo', listTitle: 'Centros de custo',
+    cols: [{ h: 'Código', k: 'codigo' }, { h: 'Nome', k: 'nome' }, { h: 'Ativo', f: r => r.ativo === false || r.ativo === 0 ? 'Não' : 'Sim' }],
+    fields: c => [field('Código *', inp('codigo', { value: c.codigo ?? '', required: true })), field('Nome *', inp('nome', { value: c.nome ?? '', required: true })),
+      el('label', { class: 'chk' }, el('input', { type: 'checkbox', name: 'ativo', checked: c.id ? !!c.ativo : true }), 'Ativo')],
+    toBody: d => d,
+  });
+}
+
+/* ---------- Lançamentos ---------- */
+async function renderLancamentos(box) {
+  const [contas, ccs] = await Promise.all([load('contas', '/contas'), load('ccs', '/centros-custo')]);
+  const analiticas = contas.filter(c => c.analitica);
+  const lines = el('div');
+  const ind = el('span', { class: 'balance', 'aria-live': 'polite' });
+  const contaOpts = [['', 'Selecione a conta…']].concat(analiticas.map(c => [c.id, contaLabel(c)]));
+  const ccOpts = [['', '(sem centro de custo)']].concat(ccs.map(c => [c.id, `${c.codigo} — ${c.nome}`]));
+  const update = () => {
+    let d = 0, c = 0;
+    for (const r of lines.children) {
+      const v = toCents(r.querySelector('[data-v]').value) || 0;
+      if (r.querySelector('[data-t]').value === 'D') d += v; else c += v;
+    }
+    const ok = d === c && d > 0;
+    ind.className = 'balance ' + (ok ? 'ok' : 'bad');
+    ind.textContent = `Débitos ${money(d)} · Créditos ${money(c)} · ` + (ok ? 'Balanceado' : `Diferença ${money(Math.abs(d - c))}`);
+    return ok;
+  };
+  const addLine = tipo => {
+    const n = lines.children.length + 1;
+    const conta = sel('', contaOpts, { 'data-c': '', required: true, 'aria-label': `Conta da partida ${n}` });
+    const cc = sel('', ccOpts, { 'data-cc': '', 'aria-label': `Centro de custo da partida ${n}` });
+    const t = sel('', [['D', 'D'], ['C', 'C']], { 'data-t': '', 'aria-label': `Débito ou crédito da partida ${n}` });
+    t.value = tipo;
+    const v = el('input', { 'data-v': '', inputmode: 'decimal', placeholder: '0,00', required: true, 'aria-label': `Valor em reais da partida ${n}` });
+    const row = el('div', { class: 'row-line' }, conta, cc, t, v,
+      el('button', { class: 'btn danger sm', type: 'button', 'aria-label': `Remover partida ${n}`, onclick: () => { row.remove(); update(); } }, 'Remover'));
+    row.addEventListener('input', update); row.addEventListener('change', update);
+    lines.appendChild(row); update();
+  };
+  const f = el('form', { class: 'card', 'aria-label': 'Novo lançamento' },
+    el('h3', null, 'Novo lançamento (partidas dobradas)'),
+    el('div', { class: 'grid' }, field('Data *', inp('data', { type: 'date', value: today(), required: true })), field('Histórico *', inp('historico', { required: true }))),
+    el('p', { class: 'hint' }, 'Partidas: conta analítica, centro de custo (opcional), D/C e valor em reais.'),
+    lines,
+    el('div', { class: 'actions' }, el('button', { class: 'btn sec', type: 'button', onclick: () => addLine('D') }, '+ Débito'),
+      el('button', { class: 'btn sec', type: 'button', onclick: () => addLine('C') }, '+ Crédito'), ind),
+    el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Registrar lançamento')));
+  addLine('D'); addLine('C');
+  const listCard = el('div', { class: 'card' });
+  const ini = inp('inicio', { type: 'date', value: firstOfMonth() }), fim = inp('fim', { type: 'date', value: today() });
+  const refresh = async () => {
+    const rows = asList(await api('/lancamentos' + qs({ inicio: ini.value, fim: fim.value })));
+    const total = r => (r.partidas || []).filter(p => p.tipo === 'D').reduce((a, p) => a + Number(p.valor_cents || 0), 0);
+    listCard.replaceChildren(el('h3', null, 'Lançamentos'),
+      el('div', { class: 'filters' }, field('Início', ini), field('Fim', fim), el('button', { class: 'btn sec', type: 'button', onclick: refresh }, 'Filtrar')),
+      table([{ h: '#', k: 'id' }, { h: 'Data', f: r => fmtDate(r.data) }, { h: 'Histórico', k: 'historico' }, { h: 'Origem', k: 'origem' },
+        { h: 'Valor', num: true, f: r => r.partidas ? money(total(r)) : (r.total_cents !== undefined ? money(r.total_cents) : '—') },
+        { h: '', f: r => el('button', { class: 'btn sec sm', type: 'button', onclick: () => showLanc(r.id) }, 'Partidas') }], rows));
+  };
+  const showLanc = async id => {
+    const l = await api('/lancamentos/' + id);
+    const ps = l.partidas || [];
+    openModal(`Lançamento #${id} — ${fmtDate(l.data)}`, el('div', null, el('p', null, l.historico || ''),
+      table([{ h: 'Conta', f: p => { const c = byId(contas, p.conta_id); return c ? contaLabel(c) : (p.conta_nome || p.conta_id); } },
+        { h: 'C. custo', f: p => { const c = byId(ccs, p.centro_custo_id); return c ? c.nome : (p.centro_custo_id ? String(p.centro_custo_id) : '—'); } },
+        { h: 'Débito', num: true, f: p => p.tipo === 'D' ? money(p.valor_cents) : '' }, { h: 'Crédito', num: true, f: p => p.tipo === 'C' ? money(p.valor_cents) : '' }], ps)));
+  };
+  submitter(f, async d => {
+    if (!update()) { toast('O lançamento não está balanceado (débitos ≠ créditos).', 'err'); return; }
+    const partidas = [...lines.children].map(r => ({
+      conta_id: Number(r.querySelector('[data-c]').value), centro_custo_id: r.querySelector('[data-cc]').value ? Number(r.querySelector('[data-cc]').value) : null,
+      tipo: r.querySelector('[data-t]').value, valor_cents: toCents(r.querySelector('[data-v]').value) }));
+    if (partidas.some(p => !p.conta_id || !(p.valor_cents > 0))) { toast('Preencha conta e valor positivo em todas as partidas.', 'err'); return; }
+    await api('/lancamentos', { method: 'POST', body: { data: d.data, historico: d.historico, partidas } });
+    toast('Lançamento registrado.', 'ok');
+    lines.replaceChildren(); addLine('D'); addLine('C'); f.elements.historico.value = ''; refresh();
+  });
+  box.append(f, listCard); await refresh();
+}
+
+/* ---------- Títulos ---------- */
+async function renderTitulos(box) {
+  const [parc, contas] = await Promise.all([load('parceiros', '/parceiros'), load('contas', '/contas')]);
+  const analiticas = contas.filter(c => c.analitica);
+  const caixas = analiticas.filter(c => c.tipo === 'ATIVO' && /caixa|banco/i.test(c.nome));
+  const parcName = id => (byId(parc, id) || {}).nome || id;
+  const f = el('form', { class: 'card', 'aria-label': 'Novo título' }, el('h3', null, 'Novo título'),
+    el('div', { class: 'grid' },
+      field('Tipo', sel('tipo', [['PAGAR', 'A pagar'], ['RECEBER', 'A receber']])),
+      field('Parceiro *', sel('parceiro_id', [['', 'Selecione…']].concat(parc.map(p => [p.id, `${p.nome} (${fmtDoc(p.cpf_cnpj)})`])), { required: true })),
+      field('Descrição *', inp('descricao', { required: true })),
+      field('Valor (R$) *', inp('valor', { required: true, inputmode: 'decimal' }), 'ex.: 1.500,00'),
+      field('Vencimento *', inp('vencimento', { type: 'date', required: true, value: today() })),
+      field('Conta contrapartida *', sel('conta_contrapartida_id', [['', 'Selecione…']].concat(analiticas.map(c => [c.id, contaLabel(c)])), { required: true }), 'Despesa/receita/estoque relacionada')),
+    el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Cadastrar título')));
+  submitter(f, async d => {
+    const v = toCents(d.valor); if (!(v > 0)) { toast('Valor inválido.', 'err'); return; }
+    await api('/titulos', { method: 'POST', body: { tipo: d.tipo, parceiro_id: Number(d.parceiro_id), descricao: d.descricao, valor_cents: v, vencimento: d.vencimento, conta_contrapartida_id: Number(d.conta_contrapartida_id) } });
+    toast('Título cadastrado.', 'ok'); f.reset(); refresh();
+  });
+  const fTipo = sel('ftipo', [['', 'Todos'], ['PAGAR', 'A pagar'], ['RECEBER', 'A receber']]);
+  const fSt = sel('fstatus', [['ABERTO', 'Aberto'], ['', 'Todos'], ['PAGO', 'Pago'], ['CANCELADO', 'Cancelado']]);
+  const listCard = el('div', { class: 'card' });
+  const baixar = t => {
+    const fm = el('form', null, el('div', { class: 'grid' },
+      field('Data do pagamento *', inp('data_pagamento', { type: 'date', value: today(), required: true })),
+      field('Conta (Caixa/Bancos) *', sel('conta_id', (caixas.length ? caixas : analiticas).map(c => [c.id, contaLabel(c)]), { required: true }))),
+      el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Confirmar baixa')));
+    submitter(fm, async d => {
+      await api(`/titulos/${t.id}/baixar`, { method: 'POST', body: { data_pagamento: d.data_pagamento, conta_id: Number(d.conta_id) } });
+      $('#modal').close(); toast('Título baixado.', 'ok'); refresh();
+    });
+    openModal(`Baixar título #${t.id} — ${money(t.valor_cents)}`, fm);
+  };
+  const refresh = async () => {
+    const rows = asList(await api('/titulos' + qs({ tipo: fTipo.value, status: fSt.value })));
+    const td = today();
+    const total = rows.reduce((a, r) => a + Number(r.valor_cents || 0), 0);
+    listCard.replaceChildren(el('h3', null, 'Títulos'),
+      el('div', { class: 'filters' }, field('Tipo', fTipo), field('Status', fSt), el('button', { class: 'btn sec', type: 'button', onclick: refresh }, 'Filtrar')),
+      table([{ h: '#', k: 'id' }, { h: 'Tipo', f: r => r.tipo === 'PAGAR' ? 'A pagar' : 'A receber' }, { h: 'Parceiro', f: r => r.parceiro_nome || parcName(r.parceiro_id) },
+        { h: 'Descrição', k: 'descricao' }, { h: 'Vencimento', f: r => fmtDate(r.vencimento) }, { h: 'Valor', num: true, f: r => money(r.valor_cents) },
+        { h: 'Status', f: r => badge(r.status) }, { h: 'Pagamento', f: r => fmtDate(r.data_pagamento) },
+        { h: 'Ações', f: r => r.status !== 'ABERTO' ? '' : el('div', { class: 'actions' },
+          el('button', { class: 'btn sm', type: 'button', onclick: () => baixar(r) }, 'Baixar'),
+          el('button', { class: 'btn danger sm', type: 'button', onclick: ev => { if (confirm('Cancelar este título?')) run(ev.target, async () => { await api(`/titulos/${r.id}/cancelar`, { method: 'POST' }); toast('Título cancelado.', 'ok'); refresh(); }); } }, 'Cancelar')) }],
+      rows, { rowClass: r => r.status === 'ABERTO' && r.vencimento < td ? 'late' : null,
+        foot: el('tr', null, el('td', { colspan: 5 }, 'Total listado'), el('td', { class: 'num' }, money(total)), el('td', { colspan: 3 })) }));
+  };
+  box.append(f, listCard); await refresh();
+}
+
+/* ---------- Relatórios ---------- */
+async function renderRelatorios(box) {
+  const ccs = await load('ccs', '/centros-custo').catch(() => []);
+  const ini = inp('inicio', { type: 'date', value: today().slice(0, 5) + '01-01' }), fim = inp('fim', { type: 'date', value: today() });
+  const cc = sel('cc', [['', 'Todos os centros de custo']].concat(ccs.map(c => [c.id, `${c.codigo} — ${c.nome}`])));
+  const out = el('div');
+  const balancete = async () => {
+    const r = await api('/relatorios/balancete' + qs({ inicio: ini.value, fim: fim.value }));
+    const rows = asList(r.contas || r.linhas || r);
+    const g = (o, ...ks) => { for (const k of ks) if (o[k] !== undefined) return o[k]; return null; };
+    const sum = k => rows.reduce((a, x) => a + Number(g(x, k + '_cents', k) || 0), 0);
+    const tD = r.total_debitos_cents ?? sum('debitos'), tC = r.total_creditos_cents ?? sum('creditos');
+    out.replaceChildren(el('div', { class: 'card' }, el('h3', null, `Balancete — ${fmtDate(ini.value)} a ${fmtDate(fim.value)}`),
+      table([{ h: 'Código', k: 'codigo' }, { h: 'Conta', f: x => x.nome || x.conta },
+        { h: 'Saldo anterior', num: true, f: x => money(g(x, 'saldo_anterior_cents', 'saldo_anterior')) },
+        { h: 'Débitos', num: true, f: x => money(g(x, 'debitos_cents', 'debitos')) }, { h: 'Créditos', num: true, f: x => money(g(x, 'creditos_cents', 'creditos')) },
+        { h: 'Saldo final', num: true, f: x => money(g(x, 'saldo_final_cents', 'saldo_final')) }], rows,
+      { foot: el('tr', null, el('td', { colspan: 3 }, tD === tC ? 'Totais (D = C ✓)' : 'Totais (divergentes!)'), el('td', { class: 'num' }, money(tD)), el('td', { class: 'num' }, money(tC)), el('td')) })));
+  };
+  const dre = async () => {
+    const r = await api('/relatorios/dre' + qs({ inicio: ini.value, fim: fim.value, centro_custo_id: cc.value }));
+    const lbl = { receita_bruta: 'Receita bruta', deducoes: '(−) Deduções', receita_liquida: '= Receita líquida', custos: '(−) Custos', lucro_bruto: '= Lucro bruto', despesas: '(−) Despesas', resultado: '= Resultado do período' };
+    const rows = [];
+    if (Array.isArray(r.linhas)) for (const l of r.linhas) rows.push({ d: l.descricao || l.nome || l.chave, v: l.valor_cents ?? l.valor, strong: false });
+    else for (const [k, v] of Object.entries(r || {})) {
+      if (typeof v !== 'number') continue;
+      const base = k.replace(/_cents$/, '');
+      rows.push({ d: lbl[base] || base.replace(/_/g, ' '), v, strong: base.startsWith('receita_liq') || base.startsWith('lucro') || base === 'resultado' });
+    }
+    out.replaceChildren(el('div', { class: 'card' }, el('h3', null, `DRE — ${fmtDate(ini.value)} a ${fmtDate(fim.value)}` + (cc.value ? ` · CC ${cc.options[cc.selectedIndex].text}` : '')),
+      rows.length ? el('div', { class: 'tbl-wrap' }, el('table', null, el('tbody', null, rows.map(x => el('tr', null,
+        el('td', null, x.strong ? el('strong', null, x.d) : x.d), el('td', { class: 'num' }, x.strong ? el('strong', null, money(x.v)) : money(x.v))))))) : el('p', { class: 'empty' }, 'Sem dados.')));
+  };
+  box.append(el('div', { class: 'card' }, el('div', { class: 'filters' }, field('Início', ini), field('Fim', fim), field('Centro de custo (DRE)', cc),
+    el('button', { class: 'btn', type: 'button', onclick: ev => run(ev.target, balancete) }, 'Gerar balancete'),
+    el('button', { class: 'btn', type: 'button', onclick: ev => run(ev.target, dre) }, 'Gerar DRE'))), out);
+}
+
+/* ---------- NF-e ---------- */
+function nfeTable(rows, onView) {
+  const parc = cache.parceiros || [];
+  return table([{ h: 'Número', f: r => `${r.numero}/${r.serie ?? ''}` }, { h: 'Emissão', f: r => fmtDate(r.dh_emi) },
+    { h: 'Destinatário', f: r => r.parceiro_nome || (byId(parc, r.parceiro_id) || {}).nome || r.parceiro_id },
+    { h: 'Chave', f: r => el('code', { style: 'font-size:11px' }, r.chave || '') }, { h: 'Total', num: true, f: r => money(r.valor_total_cents) },
+    { h: 'Status', f: r => badge(r.status) },
+    { h: 'XML', f: r => el('div', { class: 'actions' }, el('a', { href: `/api/nfe/${encodeURIComponent(r.id)}/xml`, download: `${r.chave || r.id}-nfe.xml` }, 'Baixar XML'),
+      el('button', { class: 'btn sec sm', type: 'button', onclick: () => previewXml(r) }, 'Visualizar')) }], rows, { empty: 'Nenhuma NF-e emitida.' });
+}
+async function previewXml(r) {
+  try {
+    const res = await fetch(`/api/nfe/${encodeURIComponent(r.id)}/xml`);
+    const txt = await res.text();
+    if (!res.ok) { let m = txt; try { m = errText(JSON.parse(txt), res.status); } catch (_) {} toast(m, 'err'); return; }
+    openModal(`XML NF-e ${r.numero}`, el('pre', { class: 'xml', tabindex: 0 }, prettyXml(txt)));
+  } catch (e) { toast('Falha ao obter XML.', 'err'); }
+}
+function prettyXml(x) {
+  const parts = x.replace(/>\s*</g, '><').replace(/></g, '>\n<').split('\n');
+  let pad = 0; const out = [];
+  for (const p of parts) {
+    if (/^<\//.test(p)) pad = Math.max(pad - 1, 0);
+    out.push('  '.repeat(pad) + p);
+    if (/^<[^!?/][^>]*[^/]>$/.test(p) && !/<\/[^>]+>$/.test(p)) pad++;
+    else if (/^<[^!?/][^>]*>$/.test(p) && p.length === 2) pad++;
+  }
+  return out.join('\n');
+}
+async function renderNfe(box) {
+  const [parc, prods] = await Promise.all([load('parceiros', '/parceiros'), load('produtos', '/produtos')]);
+  const clientes = parc.filter(p => p.tipo !== 'FORNECEDOR');
+  const lines = el('div');
+  const totalEl = el('strong', { 'aria-live': 'polite' });
+  const recalc = () => {
+    let t = 0;
+    for (const r of lines.children) {
+      const p = byId(prods, r.querySelector('[data-p]').value);
+      const q = Number(String(r.querySelector('[data-q]').value).replace(',', '.')) || 0;
+      const vu = r.querySelector('[data-u]').value.trim();
+      const u = vu ? toCents(vu) : (p ? Number(p.preco_cents) : 0);
+      t += Math.round(q * (u || 0));
+    }
+    totalEl.textContent = 'Total estimado: ' + money(t);
+  };
+  const addItem = () => {
+    const n = lines.children.length + 1;
+    const p = sel('', [['', 'Selecione o produto…']].concat(prods.map(x => [x.id, `${x.codigo} — ${x.descricao} (${money(x.preco_cents)})`])), { 'data-p': '', required: true, 'aria-label': `Produto do item ${n}` });
+    const q = el('input', { 'data-q': '', type: 'number', min: '0.0001', step: '0.0001', value: '1', required: true, 'aria-label': `Quantidade do item ${n}` });
+    const u = el('input', { 'data-u': '', inputmode: 'decimal', placeholder: 'Preço do cadastro', 'aria-label': `Valor unitário em reais do item ${n} (opcional)` });
+    p.addEventListener('change', () => { const x = byId(prods, p.value); u.placeholder = x ? centsToInput(x.preco_cents) : 'Preço do cadastro'; });
+    const row = el('div', { class: 'row-line nfe' }, p, q, u, el('button', { class: 'btn danger sm', type: 'button', 'aria-label': `Remover item ${n}`, onclick: () => { row.remove(); recalc(); } }, 'Remover'));
+    row.addEventListener('input', recalc); row.addEventListener('change', recalc);
+    lines.appendChild(row); recalc();
+  };
+  const venc = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  const f = el('form', { class: 'card', 'aria-label': 'Emitir NF-e' }, el('h3', null, 'Emitir NF-e (homologação, sem transmissão)'),
+    el('div', { class: 'grid' },
+      field('Destinatário *', sel('parceiro_id', [['', 'Selecione…']].concat(clientes.map(x => [x.id, `${x.nome} (${fmtDoc(x.cpf_cnpj)})`])), { required: true })),
+      field('Natureza da operação', inp('natureza_op', { value: 'Venda de mercadoria' })),
+      field('Vencimento *', inp('vencimento', { type: 'date', value: venc, required: true })),
+      field('Forma de pagamento', sel('forma_pag', [['15', '15 — Boleto'], ['01', '01 — Dinheiro'], ['17', '17 — PIX'], ['03', '03 — Cartão de crédito'], ['90', '90 — Sem pagamento']]))),
+    el('p', { class: 'hint' }, 'Itens: produto, quantidade e valor unitário (opcional — em branco usa o preço do cadastro).'),
+    lines, el('div', { class: 'actions' }, el('button', { class: 'btn sec', type: 'button', onclick: addItem }, '+ Item'), totalEl),
+    el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Emitir NF-e')));
+  addItem();
+  const listCard = el('div', { class: 'card' });
+  const refresh = async () => { listCard.replaceChildren(el('h3', null, 'Notas emitidas'), nfeTable(asList(await api('/nfe')).sort((a, b) => b.id - a.id))); };
+  submitter(f, async d => {
+    const itens = [...lines.children].map(r => {
+      const it = { produto_id: Number(r.querySelector('[data-p]').value), qtd: Number(String(r.querySelector('[data-q]').value).replace(',', '.')) };
+      const u = r.querySelector('[data-u]').value.trim(); if (u) it.valor_unit_cents = toCents(u);
+      return it;
+    });
+    if (!itens.length || itens.some(i => !i.produto_id || !(i.qtd > 0) || Number.isNaN(i.valor_unit_cents))) { toast('Revise os itens: produto, quantidade > 0 e valor válido.', 'err'); return; }
+    const n = await api('/nfe', { method: 'POST', body: { parceiro_id: Number(d.parceiro_id), itens, vencimento: d.vencimento, forma_pag: d.forma_pag, natureza_op: d.natureza_op || undefined } });
+    toast(`NF-e ${n && n.numero ? n.numero : ''} emitida.`, 'ok');
+    lines.replaceChildren(); addItem(); refresh();
+  });
+  box.append(f, listCard); await refresh();
+}
+
+/* ---------- Colaboradores ---------- */
+function renderColaboradores(box) {
+  return crud(box, {
+    path: '/colaboradores', title: 'colaborador',
+    cols: [{ h: 'Matrícula', k: 'matricula' }, { h: 'Nome', k: 'nome' }, { h: 'Situação', f: r => r.ativo === false || r.ativo === 0 ? 'Inativo' : 'Ativo' }],
+    fields: c => [field('Matrícula *', inp('matricula', { value: c.matricula ?? '', required: true })), field('Nome *', inp('nome', { value: c.nome ?? '', required: true })),
+      el('label', { class: 'chk' }, el('input', { type: 'checkbox', name: 'ativo', checked: c.id ? !!c.ativo : true }), 'Ativo')],
+    toBody: d => d,
+  });
+}
+
+/* ---------- Ferramentas ---------- */
+async function renderFerramentas(box) {
+  const [ccs, cols] = await Promise.all([load('ccs', '/centros-custo'), load('colabs', '/colaboradores')]);
+  const ativos = cols.filter(c => !(c.ativo === false || c.ativo === 0));
+  const ccName = id => { const c = byId(ccs, id); return c ? c.nome : (id ?? '—'); };
+  const colName = id => (byId(cols, id) || {}).nome || id;
+  const formCard = el('div', { class: 'card' }), listCard = el('div', { class: 'card' });
+  let editing = null;
+  const build = () => {
+    const t = editing || {};
+    const f = el('form', { 'aria-label': 'Ferramenta' }, el('h3', null, editing ? `Editar ferramenta ${t.codigo_patrimonial}` : 'Nova ferramenta'),
+      el('div', { class: 'grid' },
+        field('Código patrimonial *', inp('codigo_patrimonial', { value: t.codigo_patrimonial ?? '', required: true })),
+        field('Descrição *', inp('descricao', { value: t.descricao ?? '', required: true })),
+        field('Centro de custo *', sel('centro_custo_id', [['', 'Selecione…']].concat(ccs.map(c => [c.id, `${c.codigo} — ${c.nome}`])), { required: true })),
+        field('Valor de aquisição (R$) *', inp('aq', { value: centsToInput(t.valor_aquisicao_cents), required: true, inputmode: 'decimal' })),
+        field('Valor residual (R$)', inp('res', { value: centsToInput(t.valor_residual_cents ?? 0), inputmode: 'decimal' })),
+        field('Vida útil (meses) *', inp('vida_util_meses', { value: t.vida_util_meses ?? 60, type: 'number', min: 1, required: true })),
+        field('Data de aquisição *', inp('data_aquisicao', { value: t.data_aquisicao ?? today(), type: 'date', required: true }))),
+      el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, editing ? 'Salvar alterações' : 'Cadastrar'),
+        editing ? el('button', { class: 'btn sec', type: 'button', onclick: () => { editing = null; build(); } }, 'Cancelar edição') : null));
+    if (t.centro_custo_id) f.elements.centro_custo_id.value = String(t.centro_custo_id);
+    submitter(f, async d => {
+      const aq = toCents(d.aq), res = toCents(d.res || '0');
+      if (!(aq > 0) || Number.isNaN(res) || res < 0 || res > aq) { toast('Valores de aquisição/residual inválidos.', 'err'); return; }
+      const body = { codigo_patrimonial: d.codigo_patrimonial, descricao: d.descricao, centro_custo_id: Number(d.centro_custo_id), valor_aquisicao_cents: aq, valor_residual_cents: res, vida_util_meses: Number(d.vida_util_meses), data_aquisicao: d.data_aquisicao };
+      if (editing) await api(`/ferramentas/${editing.id}`, { method: 'PUT', body }); else await api('/ferramentas', { method: 'POST', body });
+      toast('Ferramenta salva.', 'ok'); editing = null; build(); refresh();
+    });
+    formCard.replaceChildren(f);
+  };
+  const act = async (btn, r, path, body, msg) => run(btn, async () => { await api(`/ferramentas/${r.id}/${path}`, { method: 'POST', body }); $('#modal').close(); toast(msg, 'ok'); refresh(); });
+  const emprestar = r => {
+    const fm = el('form', null, el('div', { class: 'grid' },
+      field('Colaborador *', sel('colaborador_id', [['', 'Selecione…']].concat(ativos.map(c => [c.id, `${c.matricula} — ${c.nome}`])), { required: true })),
+      field('Previsão de devolução *', inp('previsao_devolucao', { type: 'date', required: true, value: new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10) })),
+      field('Observação', inp('obs'))), el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Confirmar empréstimo')));
+    fm.addEventListener('submit', ev => { ev.preventDefault(); const d = formData(fm);
+      act(fm.querySelector('button'), r, 'emprestar', { colaborador_id: Number(d.colaborador_id), previsao_devolucao: d.previsao_devolucao, obs: d.obs || null }, 'Empréstimo registrado.'); });
+    openModal(`Emprestar ${r.codigo_patrimonial} — ${r.descricao}`, fm);
+  };
+  const manutIni = r => {
+    const fm = el('form', null, field('Descrição do serviço *', inp('descricao', { required: true })), el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Enviar para manutenção')));
+    fm.addEventListener('submit', ev => { ev.preventDefault(); act(fm.querySelector('button'), r, 'manutencao/iniciar', { descricao: formData(fm).descricao }, 'Manutenção iniciada.'); });
+    openModal(`Manutenção — ${r.codigo_patrimonial}`, fm);
+  };
+  const manutFim = r => {
+    const fm = el('form', null, field('Custo (R$)', inp('custo', { inputmode: 'decimal', value: '0,00' })), el('div', { class: 'actions' }, el('button', { class: 'btn', type: 'submit' }, 'Concluir manutenção')));
+    fm.addEventListener('submit', ev => { ev.preventDefault(); const c = toCents(formData(fm).custo || '0'); if (Number.isNaN(c) || c < 0) { toast('Custo inválido.', 'err'); return; }
+      act(fm.querySelector('button'), r, 'manutencao/concluir', { custo_cents: c }, 'Manutenção concluída.'); });
+    openModal(`Concluir manutenção — ${r.codigo_patrimonial}`, fm);
+  };
+  const historico = async r => {
+    const h = await api(`/ferramentas/${r.id}/historico`);
+    const emp = asList(h.emprestimos || (Array.isArray(h) ? h : [])), man = asList(h.manutencoes || []), dep = asList(h.depreciacoes || []);
+    const td = today();
+    openModal(`Histórico — ${r.codigo_patrimonial} ${r.descricao}`, el('div', null,
+      el('h3', null, 'Empréstimos'),
+      table([{ h: 'Colaborador', f: e => e.colaborador_nome || colName(e.colaborador_id) }, { h: 'Saída', f: e => fmtDate(e.data_saida) }, { h: 'Previsão', f: e => fmtDate(e.previsao_devolucao) },
+        { h: 'Devolução', f: e => e.data_devolucao ? fmtDate(e.data_devolucao) : badge(e.previsao_devolucao < td ? 'ATRASADA' : 'EMPRESTADA') }, { h: 'Obs.', k: 'obs' }], emp,
+      { rowClass: e => !e.data_devolucao && e.previsao_devolucao < td ? 'late' : null }),
+      el('h3', { style: 'margin-top:14px' }, 'Manutenções'),
+      table([{ h: 'Início', f: m => fmtDate(m.data_inicio) }, { h: 'Fim', f: m => fmtDate(m.data_fim) }, { h: 'Descrição', k: 'descricao' }, { h: 'Custo', num: true, f: m => money(m.custo_cents) }], man),
+      dep.length ? el('h3', { style: 'margin-top:14px' }, 'Depreciações') : null,
+      dep.length ? table([{ h: 'Competência', k: 'competencia' }, { h: 'Valor', num: true, f: x => money(x.valor_cents) }], dep) : null));
+  };
+  const fSt = sel('fst', [['', 'Todos os status'], 'DISPONIVEL', 'EMPRESTADA', 'MANUTENCAO', 'BAIXADA']);
+  const refresh = async () => {
+    const [all, atras] = await Promise.all([api('/ferramentas').then(asList), api('/ferramentas/alertas/atrasadas?data=' + today(), { quiet: true }).then(asList).catch(() => [])]);
+    const lateIds = new Set(atras.map(a => String(a.ferramenta_id ?? a.id)));
+    const isLate = r => r.atrasada || (r.status === 'EMPRESTADA' && lateIds.has(String(r.id)));
+    const rows = all.filter(r => !fSt.value || r.status === fSt.value);
+    const B = (txt, fn, cls = 'sec') => el('button', { class: `btn ${cls} sm`, type: 'button', onclick: fn }, txt);
+    listCard.replaceChildren(el('h3', null, 'Ferramentas'),
+      atras.length ? el('p', { role: 'alert', style: 'color:var(--err);font-weight:600' }, `${atras.length} ferramenta(s) com devolução atrasada (destacadas em vermelho).`) : null,
+      el('div', { class: 'filters' }, field('Status', fSt)),
+      table([{ h: 'Código', k: 'codigo_patrimonial' }, { h: 'Descrição', k: 'descricao' }, { h: 'C. custo', f: r => ccName(r.centro_custo_id) },
+        { h: 'Aquisição', num: true, f: r => money(r.valor_aquisicao_cents) }, { h: 'Vida útil', num: true, f: r => `${r.vida_util_meses} m` },
+        { h: 'Status', f: r => el('span', null, badge(r.status), isLate(r) ? [' ', badge('ATRASADA')] : null) },
+        { h: 'Ações', f: r => el('div', { class: 'actions' },
+          r.status === 'DISPONIVEL' ? [B('Emprestar', () => emprestar(r), ''), B('Manutenção', () => manutIni(r))] : null,
+          r.status === 'EMPRESTADA' ? B('Devolver', ev => act(ev.target, r, 'devolver', {}, 'Devolução registrada.'), '') : null,
+          r.status === 'MANUTENCAO' ? B('Concluir manut.', () => manutFim(r), '') : null,
+          r.status !== 'BAIXADA' && r.status !== 'EMPRESTADA' ? [B('Editar', () => { editing = r; build(); formCard.scrollIntoView({ behavior: 'smooth' }); }),
+            B('Baixar', ev => { if (confirm('Dar baixa definitiva nesta ferramenta?')) act(ev.target, r, 'baixar', {}, 'Ferramenta baixada.'); }, 'danger')] : null,
+          B('Histórico', () => historico(r))) }], rows, { rowClass: r => isLate(r) ? 'late' : null }));
+  };
+  fSt.addEventListener('change', refresh);
+  build(); box.append(formCard, listCard); await refresh();
+}
+
+/* ---------- Depreciação ---------- */
+async function renderDepreciacao(box) {
+  const out = el('div');
+  const comp = inp('competencia', { type: 'month', value: today().slice(0, 7), required: true, pattern: '\\d{4}-\\d{2}' });
+  const f = el('form', { class: 'card', 'aria-label': 'Executar depreciação' }, el('h3', null, 'Depreciação mensal (linear)'),
+    el('p', { class: 'hint' }, 'Gera, para cada ferramenta ativa, o lançamento D Despesa de depreciação / C Depreciação acumulada no centro de custo da ferramenta. Operação idempotente: reexecutar a mesma competência não duplica lançamentos.'),
+    el('div', { class: 'filters' }, field('Competência (AAAA-MM) *', comp), el('button', { class: 'btn', type: 'submit' }, 'Executar depreciação')));
+  submitter(f, async d => {
+    if (!/^\d{4}-\d{2}$/.test(d.competencia)) { toast('Competência deve estar no formato AAAA-MM.', 'err'); return; }
+    const r = await api('/ferramentas/depreciacao?competencia=' + encodeURIComponent(d.competencia), { method: 'POST' });
+    const rows = asList(r && (r.depreciacoes || r.itens || r.geradas) || r);
+    const total = rows.reduce((a, x) => a + Number(x.valor_cents || 0), 0);
+    toast(`Depreciação ${d.competencia} processada.`, 'ok');
+    const summary = [];
+    if (r && typeof r === 'object' && !Array.isArray(r)) for (const [k, v] of Object.entries(r)) if (typeof v !== 'object') summary.push(el('li', null, `${k.replace(/_cents$/, '').replace(/_/g, ' ')}: ${/_cents$/.test(k) ? money(v) : v}`));
+    out.replaceChildren(el('div', { class: 'card' }, el('h3', null, `Resultado — ${d.competencia}`), summary.length ? el('ul', null, summary) : null,
+      table([{ h: 'Ferramenta', f: x => x.codigo_patrimonial || x.descricao || x.ferramenta_id }, { h: 'Competência', f: x => x.competencia || d.competencia },
+        { h: 'Valor', num: true, f: x => money(x.valor_cents) }, { h: 'Lançamento', f: x => x.lancamento_id ?? '—' }], rows,
+      { empty: 'Nenhuma depreciação nova gerada (já processada ou sem saldo depreciável).',
+        foot: el('tr', null, el('td', { colspan: 2 }, 'Total'), el('td', { class: 'num' }, money(total)), el('td')) })));
+  });
+  box.append(f, out);
+}
+
+route();
+</script>
+</body>
+</html>
