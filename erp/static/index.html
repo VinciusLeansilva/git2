@@ -839,6 +839,8 @@ $('#logout').addEventListener('click', async () => {
   showLogin();
 });
 async function boot() {
+  // Versao PHP (Hostinger): sem administrador criado ainda, vai para a tela de instalacao.
+  try { const r = await fetch('api/setup', { credentials: 'same-origin' }); if (r.ok) { const j = await r.json(); if (j && j.configurado === false) { location.href = 'setup.php'; return; } } } catch (_) { /* backend sem setup */ }
   try { await api('/me', { quiet: true, noauth: true }); }
   catch (e) { if (e.status === 401) { showLogin(); return; } }
   $('.layout').hidden = false;

@@ -1,0 +1,56 @@
+# ERP de Controladoria - regras para Apache/LiteSpeed (Hostinger).
+# Este arquivo deve ficar na raiz do site (public_html).
+
+Options -Indexes -MultiViews
+DirectoryIndex index.html
+AddDefaultCharset UTF-8
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+
+  # --- Forcar HTTPS ---------------------------------------------------------------------------
+  # Depois de ativar o SSL no hPanel (Seguranca > SSL), descomente as 2 linhas abaixo para
+  # redirecionar todo acesso http:// para https:// (ou use a opcao "Forcar HTTPS" do hPanel).
+  # RewriteCond %{HTTPS} !=on
+  # RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+  # --- Bloqueios ------------------------------------------------------------------------------
+  # Dados (banco SQLite, sessoes, logs, config.php) e codigo interno nunca sao servidos.
+  RewriteRule ^(data|lib)(/|$) - [F,L]
+  # Arquivos ocultos (.git, .env...) e o roteador de desenvolvimento.
+  RewriteRule (^|/)\. - [F,L]
+  RewriteRule ^router-dev\.php$ - [F,L]
+
+  # --- API: /api/* -> api.php (front controller) ---------------------------------------------
+  RewriteRule ^api(/.*)?$ api.php [L,QSA]
+</IfModule>
+
+# Nega acesso direto a arquivos sensiveis mesmo que o mod_rewrite esteja indisponivel.
+<FilesMatch "\.(sqlite|sqlite-journal|sqlite-wal|sqlite-shm|db|log|ini|sh|md)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# Cabecalhos de seguranca tambem para o index.html e arquivos estaticos.
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "same-origin"
+  Header always set Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
+  # Depois de ativar HTTPS, descomente para HSTS:
+  # Header always set Strict-Transport-Security "max-age=31536000"
+</IfModule>
+
+# Configuracoes de PHP (ignoradas se o servidor nao permitir php_value no .htaccess).
+<IfModule mod_php.c>
+  php_flag display_errors Off
+  php_flag expose_php Off
+  php_value upload_max_filesize 8M
+  php_value post_max_size 8M
+</IfModule>
