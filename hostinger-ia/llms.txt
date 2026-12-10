@@ -1,0 +1,52 @@
+# Aula Viva
+
+> Aula Viva (https://aulaviva.net.br) é um sistema web brasileiro para professores da Educação Básica: aulas prontas para projetar em sala, em nove disciplinas, com 833 assuntos alinhados à BNCC, do 1º ano do Ensino Fundamental à 3ª série do Ensino Médio. Cada assunto traz exemplo resolvido passo a passo, prática com respostas escondidas e uma sistematização para fechar a aula.
+
+O sistema é usado pelo professor, com login. Esta página resume o que é público.
+
+## O que é
+
+- Público: professores do Ensino Fundamental (1º ao 9º ano) e do Ensino Médio (1ª a 3ª série) no Brasil.
+- Idioma: português do Brasil.
+- Acesso: pelo navegador, no computador ou no celular; pode ser instalado como aplicativo (PWA).
+- Acervo: 833 assuntos em 44 eixos, com 3.810 passos de resolução escritos um a um, alinhados à BNCC (Base Nacional Comum Curricular).
+
+## Disciplinas
+
+- Matemática: 389 assuntos, do 1º ano do Fundamental à 3ª série do Médio. Eixos: Números, Álgebra, Geometria, Grandezas e medidas, Probabilidade e estatística.
+- Física: 54 assuntos, 1ª a 3ª série do Médio. Eixos: Mecânica, Termologia, Ondulatória e Óptica, Eletromagnetismo, Física Moderna.
+- Química: 54 assuntos, 1ª a 3ª série do Médio. Eixos: Química Geral, Físico-Química, Química Orgânica, Química Ambiental.
+- Português: 96 assuntos, do 1º ano do Fundamental à 3ª série do Médio. Eixos: Interpretação textual, Gêneros textuais, Gramática aplicada, Literatura brasileira, Estrutura de redação, Alfabetização e ortografia.
+- Ciências: 72 assuntos, 1º ao 9º ano do Fundamental. Eixos: Matéria e energia, Vida e evolução, Terra e Universo.
+- Biologia: 24 assuntos, 1ª a 3ª série do Médio. Eixos: Citologia, Genética, Ecologia, Fisiologia humana, Evolução.
+- História: 96 assuntos, do 1º ano do Fundamental à 3ª série do Médio. Eixos: Antiguidade e Idade Média, Idade Moderna e Brasil Colonial, Revoluções e Brasil Império, Idade Contemporânea e República, Processos históricos e fontes, Identidade, comunidade e lugar.
+- Filosofia: 24 assuntos, 1ª a 3ª série do Médio. Eixos: Filosofia Antiga e Medieval, Filosofia Moderna e Contemporânea, Teoria do conhecimento e Lógica, Ética, Filosofia Política.
+- Sociologia: 24 assuntos, 1ª a 3ª série do Médio. Eixos: Pensadores clássicos, Cultura e indústria cultural, Estratificação social, Trabalho e produção, Cidadania e movimentos sociais.
+
+## Estrutura de cada aula
+
+Abertura → Conceito → Exemplo resolvido → Experimente (quando houver) → Prática (respostas escondidas) → Sistematização → Fechamento.
+
+A sistematização tem quatro etapas: (1) síntese e mapa de conceitos, (2) conexões e quadro comparativo, (3) aplicação e raciocínio, (4) revisão rápida com alternativa comentada.
+
+## Como o professor usa
+
+1. Escolhe a disciplina e os assuntos (filtro por série e eixo, ou busca pelo nome).
+2. Monta o roteiro da aula e reescreve os títulos com as próprias palavras.
+3. Projeta a aula em tela cheia: letra ajustável (A− e A+), alto contraste, avanço pelo teclado ou pelo celular como controle remoto (QR code), cronômetro, sorteio de aluno sem repetir, placar de equipes, votação e lápis para escrever no quadro.
+4. Imprime a folha do aluno (exercícios do roteiro e síntese de cada assunto, com gabarito passo a passo) ou monta atividades e provas a partir de modelos.
+
+## Outras funções
+
+- Turma, chamada e notas.
+- Registro de aulas e horários da semana.
+- Materiais (arquivos) guardados por assunto, para abrir no projetor.
+- Atividades e provas montadas a partir da biblioteca, com folha do aluno e gabarito.
+- Calculadora com passo a passo para Matemática (expressões, funções, matrizes, equações e estatística).
+- Funciona como aplicativo: o que já foi aberto continua disponível se o wi-fi cair.
+- Tema claro ou escuro.
+
+## Páginas
+
+- [Apresentação do Aula Viva](https://aulaviva.net.br/inicio.php): disciplinas, exemplos de slides, sistematização e como funciona.
+- [Entrar](https://aulaviva.net.br/login.php): acesso do professor (há conta de demonstração, só para leitura, quando habilitada).
