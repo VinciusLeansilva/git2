@@ -1,0 +1,11 @@
+# Segredos locais (copie infra/.env.example para infra/.env)
+infra/.env
+.env
+*.env.local
+
+# Dependências e builds (a partir da Etapa 2)
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/

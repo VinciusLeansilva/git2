@@ -1,0 +1,28 @@
+# Desenvolvimento LOCAL somente (PostgreSQL 16). Nenhum segredo e commitado: copie .env.example para .env e preencha.
+#   cd infra && cp .env.example .env && docker compose up -d
+# Em producao use PostgreSQL gerenciado (o Hostinger compartilhado nao oferece PostgreSQL).
+# Apos subir, rode as migracoes (ver packages/database/scripts/migrate.sh e docs/modelo-dados.md, secao "Como executar").
+services:
+  postgres:
+    image: postgres:16
+    container_name: controladoria-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:?defina POSTGRES_SUPERUSER no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: postgres
+      # ambiente local: SSD
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    command: ["postgres", "-c", "random_page_cost=1.1", "-c", "log_min_duration_statement=500"]
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"    # somente loopback
+    volumes:
+      - controladoria_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  controladoria_pgdata:
