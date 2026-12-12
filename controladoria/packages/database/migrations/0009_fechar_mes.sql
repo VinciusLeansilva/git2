@@ -59,7 +59,7 @@ BEGIN
     PERFORM erp.levantar('CT005','A competencia deve ser o primeiro dia do mes.', jsonb_build_object('competencia', p_competencia));
   END IF;
   PERFORM erp.validar_empresa(p_empresa_id, 'fechamento');
-  PERFORM erp.travar_periodo(p_empresa_id, true);           -- espera escritores em andamento; novos escritores veem o periodo fechado
+  PERFORM erp.travar_periodo_exclusivo(p_empresa_id);       -- espera escritores em andamento; novos escritores veem o periodo fechado
 
   SELECT coalesce(sum(s.valor) FILTER (WHERE t.natureza = 'RECEITA'), 0), coalesce(-sum(s.valor) FILTER (WHERE t.natureza = 'DESPESA'), 0)
     INTO v_rec, v_desp
@@ -80,7 +80,7 @@ BEGIN
     FROM erp.apurar_saldos_caixa(p_empresa_id, p_competencia) c;
   GET DIAGNOSTICS v_n_caixa = ROW_COUNT;
 
-  PERFORM audit.registrar_evento('FECHAMENTO', 'fechamentos_mensais', v_id::text,
+  PERFORM audit._registrar_evento('FECHAMENTO', 'fechamentos_mensais', v_id::text,
     jsonb_build_object('empresa_id', p_empresa_id, 'competencia', p_competencia, 'total_receitas', v_rec, 'total_despesas', v_desp,
                        'linhas_competencia', v_n_comp, 'linhas_caixa', v_n_caixa));
   RETURN v_id;

@@ -176,6 +176,11 @@ BEGIN
   IF NEW.empresa_id <> OLD.empresa_id OR NEW.ano <> OLD.ano OR NEW.tipo <> OLD.tipo THEN
     PERFORM erp.levantar('CT003','empresa_id, ano e tipo da versao sao imutaveis.', jsonb_build_object('id',OLD.id));
   END IF;
+  -- aprovado_* so mudam na transicao para APROVADO e cancelado_* so na transicao para CANCELADO: valores forjados sao descartados
+  IF NOT (NEW.status = 'APROVADO' AND OLD.status <> 'APROVADO') THEN NEW.aprovado_em := OLD.aprovado_em; NEW.aprovado_por := OLD.aprovado_por; END IF;
+  IF NOT (NEW.status = 'CANCELADO' AND OLD.status <> 'CANCELADO') THEN
+    NEW.cancelado_em := OLD.cancelado_em; NEW.cancelado_por := OLD.cancelado_por; NEW.motivo_cancelamento := OLD.motivo_cancelamento;
+  END IF;
 
   IF NEW.status = OLD.status THEN
     IF OLD.status <> 'RASCUNHO' AND (to_jsonb(NEW) - 'atualizado_em' - 'atualizado_por' - 'versao') IS DISTINCT FROM (to_jsonb(OLD) - 'atualizado_em' - 'atualizado_por' - 'versao') THEN
@@ -236,16 +241,26 @@ SELECT erp.anexar_padrao('erp.orcamentos_versoes', 'MUTAVEL');
 -- ------------------------------------------------------------- gatilhos: linhas
 CREATE FUNCTION erp.tg_orcamentos_regras() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
-DECLARE v record; v_nat erp.natureza_conta;
+DECLARE v record; v_nat erp.natureza_conta; v_pre record;
 BEGIN
   IF TG_OP = 'UPDATE' AND NEW.versao_id <> OLD.versao_id THEN
     PERFORM erp.levantar('CT003','versao_id da linha e imutavel.', jsonb_build_object('id',OLD.id));
   END IF;
-  SELECT id, empresa_id, ano, status INTO v FROM erp.orcamentos_versoes WHERE id = NEW.versao_id FOR SHARE;
+  -- FORECAST: linhas de competencia FECHADA sao imutaveis (CT001). O lock de periodo vem ANTES das linhas (ordem de locks).
+  SELECT empresa_id, tipo INTO v_pre FROM erp.orcamentos_versoes WHERE id = NEW.versao_id;
+  IF FOUND AND v_pre.tipo = 'FORECAST' THEN PERFORM erp.travar_periodo(v_pre.empresa_id); END IF;
+  SELECT id, empresa_id, ano, status, tipo INTO v FROM erp.orcamentos_versoes WHERE id = NEW.versao_id FOR SHARE;
   IF NOT FOUND THEN RETURN NEW; END IF;      -- a FK rejeita
   IF v.status <> 'RASCUNHO' THEN
     PERFORM erp.levantar('CT003', format('Linhas de orcamento so mudam com a versao em RASCUNHO (atual: %s).', v.status),
                          jsonb_build_object('versao_id',v.id,'status',v.status));
+  END IF;
+  IF v.tipo = 'FORECAST' THEN
+    IF NEW.mes BETWEEN 1 AND 12 AND erp.periodo_fechado(v.empresa_id, make_date(NEW.ano::int, NEW.mes::int, 1))
+       OR (TG_OP = 'UPDATE' AND OLD.mes BETWEEN 1 AND 12 AND erp.periodo_fechado(v.empresa_id, make_date(OLD.ano::int, OLD.mes::int, 1))) THEN
+      PERFORM erp.levantar('CT001','Periodo fechado: linhas de FORECAST de competencia fechada nao podem ser criadas nem alteradas.',
+                           jsonb_build_object('versao_id',v.id,'ano',NEW.ano,'mes',NEW.mes));
+    END IF;
   END IF;
   NEW.empresa_id := v.empresa_id;
   IF NEW.ano <> v.ano THEN

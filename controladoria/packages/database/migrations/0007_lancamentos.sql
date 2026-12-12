@@ -31,6 +31,7 @@ CREATE TABLE erp.lancamentos (
   cancelado_em               timestamptz,
   cancelado_por              bigint REFERENCES erp.usuarios(id),
   motivo_cancelamento        text,
+  motivo_estorno             text,                                            -- obrigatorio (>= 10 caracteres) no lancamento de estorno
   observacoes                text,
   metadata                   jsonb NOT NULL DEFAULT '{}'::jsonb,
   criado_em                  timestamptz NOT NULL DEFAULT now(),
@@ -38,12 +39,12 @@ CREATE TABLE erp.lancamentos (
   atualizado_em              timestamptz,
   atualizado_por             bigint REFERENCES erp.usuarios(id),
   versao                     integer NOT NULL DEFAULT 1,
-  CONSTRAINT uq_lanc_solicitacao UNIQUE (solicitacao_id),
   CONSTRAINT ck_lanc_cancelamento CHECK ((status = 'CANCELADO') = (cancelado_em IS NOT NULL AND cancelado_por IS NOT NULL AND motivo_cancelamento IS NOT NULL)),
   CONSTRAINT ck_lanc_motivo CHECK (status <> 'CANCELADO' OR erp.motivo_valido(motivo_cancelamento)),
   CONSTRAINT ck_lanc_efetivado_sem_caixa CHECK (status <> 'EFETIVADO' OR NOT movimenta_caixa),
   CONSTRAINT ck_lanc_sem_caixa_status CHECK (movimenta_caixa OR status IN ('EFETIVADO','CANCELADO')),
   CONSTRAINT ck_lanc_estorno CHECK ((origem = 'ESTORNO') = (estorno_de_id IS NOT NULL)),
+  CONSTRAINT ck_lanc_motivo_estorno CHECK ((estorno_de_id IS NULL AND motivo_estorno IS NULL) OR (estorno_de_id IS NOT NULL AND erp.motivo_valido(motivo_estorno))),
   CONSTRAINT ck_lanc_estorno_sem_caixa CHECK (origem <> 'ESTORNO' OR NOT movimenta_caixa),
   CONSTRAINT ck_lanc_relacionado CHECK (origem NOT IN ('JUROS','MULTA','DESCONTO','RECLASSIFICACAO') OR lancamento_relacionado_id IS NOT NULL),
   CONSTRAINT ck_lanc_reclassificacao CHECK (origem <> 'RECLASSIFICACAO' OR NOT movimenta_caixa),
@@ -63,6 +64,8 @@ CREATE TABLE erp.lancamentos (
 COMMENT ON TABLE erp.lancamentos IS 'Titulos a pagar/receber (modelo gerencial de lancamento unico). Nunca excluidos: cancelamento com justificativa; periodos fechados so se corrigem por estorno em periodo aberto.';
 COMMENT ON COLUMN erp.lancamentos.sinal IS 'RECEBER +1 / PAGAR -1, invertido quando e estorno.';
 COMMENT ON COLUMN erp.lancamentos.valor_assinado IS 'valor_total * sinal (efeito no resultado).';
+-- um lancamento ativo por solicitacao; cancelar o lancamento libera a solicitacao (volta a APROVADA) para um novo
+CREATE UNIQUE INDEX uq_lanc_solicitacao ON erp.lancamentos (solicitacao_id) WHERE status <> 'CANCELADO';
 CREATE UNIQUE INDEX uq_lanc_estorno_ativo ON erp.lancamentos (estorno_de_id) WHERE status <> 'CANCELADO';   -- um estorno ativo por original
 
 CREATE TABLE erp.lancamentos_rateio (
@@ -101,7 +104,7 @@ LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE o record; c record; v_emp_parceiro bigint;
 BEGIN
   PERFORM erp.validar_empresa(NEW.empresa_id, 'lancamento');
-  PERFORM erp.travar_periodo(NEW.empresa_id, false);                       -- (1) advisory do periodo
+  PERFORM erp.travar_periodo(NEW.empresa_id);                              -- (1) advisory do periodo
   IF erp.periodo_fechado(NEW.empresa_id, NEW.data_competencia) THEN
     PERFORM erp.levantar('CT001','Periodo fechado: a competencia informada nao aceita novos lancamentos.',
       jsonb_build_object('empresa_id',NEW.empresa_id,'data_competencia',NEW.data_competencia));
@@ -110,6 +113,9 @@ BEGIN
   NEW.cancelado_em := NULL; NEW.cancelado_por := NULL; NEW.motivo_cancelamento := NULL;
 
   IF NEW.estorno_de_id IS NOT NULL THEN
+    IF NOT erp.motivo_valido(NEW.motivo_estorno) THEN
+      PERFORM erp.levantar('CT005','Estorno exige justificativa (motivo_estorno) de pelo menos 10 caracteres.',jsonb_build_object('estorno_de_id',NEW.estorno_de_id));
+    END IF;
     SELECT * INTO o FROM erp.lancamentos WHERE id = NEW.estorno_de_id FOR UPDATE;           -- (2) linha do original
     IF NOT FOUND THEN PERFORM erp.levantar('CT005','Lancamento original do estorno inexistente.',jsonb_build_object('estorno_de_id',NEW.estorno_de_id)); END IF;
     IF NOT erp.periodo_fechado(o.empresa_id, o.data_competencia) THEN
@@ -128,6 +134,7 @@ BEGIN
     NEW.status := 'EFETIVADO'; NEW.movimenta_caixa := false;
     NEW.parceiro_id := o.parceiro_id; NEW.contraparte_empresa_id := o.contraparte_empresa_id;
   ELSE
+    NEW.motivo_estorno := NULL;
     IF NEW.status NOT IN ('ABERTO','EFETIVADO') THEN
       PERFORM erp.levantar('CT005','Status inicial invalido: use ABERTO (ou EFETIVADO para lancamento sem caixa).',jsonb_build_object('status',NEW.status));
     END IF;
@@ -166,7 +173,17 @@ BEGIN
      OR NEW.lancamento_relacionado_id IS DISTINCT FROM OLD.lancamento_relacionado_id THEN
     PERFORM erp.levantar('CT003','empresa_id, tipo, origem, parceiro_id, estorno_de_id, solicitacao_id e lancamento_relacionado_id sao imutaveis.',jsonb_build_object('id',OLD.id));
   END IF;
-  PERFORM erp.travar_periodo(OLD.empresa_id, false);
+  -- estorno salvo e imutavel (so se cancela, com motivo, enquanto o periodo esta aberto)
+  IF NEW.motivo_estorno IS DISTINCT FROM OLD.motivo_estorno
+     OR (OLD.estorno_de_id IS NOT NULL AND (NEW.valor_total <> OLD.valor_total OR NEW.plano_conta_id <> OLD.plano_conta_id
+         OR NEW.data_competencia <> OLD.data_competencia OR NEW.descricao IS DISTINCT FROM OLD.descricao)) THEN
+    PERFORM erp.levantar('CT003','Lancamento de estorno e imutavel: valor, conta, competencia, descricao e motivo nao mudam (apenas cancelamento com motivo).',jsonb_build_object('id',OLD.id));
+  END IF;
+  -- lancamento nascido de solicitacao aprovada: valor e conta imutaveis (o centro de custo e fixado no rateio, ver tg_rateio_regras)
+  IF OLD.solicitacao_id IS NOT NULL AND (NEW.valor_total <> OLD.valor_total OR NEW.plano_conta_id <> OLD.plano_conta_id) THEN
+    PERFORM erp.levantar('CT003','Lancamento de solicitacao: valor_total e plano_conta_id sao imutaveis (cancele para reabrir a solicitacao).',jsonb_build_object('id',OLD.id,'solicitacao_id',OLD.solicitacao_id));
+  END IF;
+  PERFORM erp.travar_periodo(OLD.empresa_id);
 
   IF erp.periodo_fechado(OLD.empresa_id, OLD.data_competencia) THEN
     -- periodo fechado: so o fluxo de pagamento/estorno (status, valor_pago, data_pagamento) pode mudar
@@ -186,6 +203,13 @@ BEGIN
 
   IF OLD.status = 'CANCELADO' THEN
     PERFORM erp.levantar('CT003','Lancamento cancelado e imutavel.',jsonb_build_object('id',OLD.id));
+  END IF;
+
+  -- DESCONTO abatido por liquidacao ABATIMENTO nao revertida: nao se cancela nem muda valor/conta
+  IF OLD.origem = 'DESCONTO' AND (NEW.status = 'CANCELADO' OR NEW.valor_total <> OLD.valor_total OR NEW.plano_conta_id <> OLD.plano_conta_id)
+     AND EXISTS (SELECT 1 FROM erp.lancamentos_liquidacoes q WHERE q.lancamento_abatimento_id = OLD.id AND q.estorno_de_id IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM erp.lancamentos_liquidacoes r WHERE r.estorno_de_id = q.id)) THEN
+    PERFORM erp.levantar('CT005','Desconto utilizado em abatimento: reverta a liquidacao ABATIMENTO antes de cancelar ou alterar valor/conta.',jsonb_build_object('id',OLD.id));
   END IF;
 
   -- cancelamento (soft delete)
@@ -218,8 +242,8 @@ BEGIN
     END IF;
     IF NEW.status IS DISTINCT FROM OLD.status THEN
       v_estorno_ativo := EXISTS (SELECT 1 FROM erp.lancamentos e WHERE e.estorno_de_id = OLD.id AND e.status <> 'CANCELADO');
-      IF NEW.status = 'ESTORNADO' AND NOT (OLD.status IN ('ABERTO','PARCIAL') AND v_estorno_ativo) THEN
-        PERFORM erp.levantar('CT005','ESTORNADO so e atribuido por um estorno ativo de titulo ABERTO/PARCIAL.',jsonb_build_object('id',OLD.id));
+      IF NEW.status = 'ESTORNADO' AND NOT (OLD.status IN ('ABERTO','PARCIAL','LIQUIDADO') AND v_estorno_ativo) THEN
+        PERFORM erp.levantar('CT005','ESTORNADO so e atribuido por um estorno ativo (titulo ABERTO/PARCIAL, ou LIQUIDADO apos reversao de liquidacao).',jsonb_build_object('id',OLD.id));
       ELSIF OLD.status = 'ESTORNADO' AND v_estorno_ativo THEN
         PERFORM erp.levantar('CT005','Titulo ESTORNADO so reabre quando o estorno for cancelado.',jsonb_build_object('id',OLD.id));
       ELSIF OLD.status = 'EFETIVADO' OR NEW.status = 'EFETIVADO' THEN
@@ -265,6 +289,10 @@ BEGIN
      OR (OLD.status = 'CANCELADO') <> (NEW.status = 'CANCELADO') THEN
     UPDATE erp.lancamentos_rateio SET ativo = ativo WHERE lancamento_id = NEW.id;     -- gatilho do rateio recalcula as colunas denormalizadas
   END IF;
+  IF NEW.status = 'CANCELADO' AND OLD.status <> 'CANCELADO' AND NEW.solicitacao_id IS NOT NULL THEN
+    -- unico caminho EFETIVADA -> APROVADA (tg_solicitacoes_regras so aceita a partir de gatilho aninhado, com o lancamento cancelado)
+    UPDATE erp.solicitacoes_despesa SET status = 'APROVADA' WHERE id = NEW.solicitacao_id AND status = 'EFETIVADA';
+  END IF;
   IF NEW.status = 'CANCELADO' AND OLD.status <> 'CANCELADO' AND NEW.estorno_de_id IS NOT NULL THEN
     UPDATE erp.lancamentos SET status = (CASE WHEN valor_pago = 0 THEN 'ABERTO' ELSE 'PARCIAL' END)::erp.status_lancamento
      WHERE id = NEW.estorno_de_id AND status = 'ESTORNADO';                            -- cancelar o estorno reabre o original
@@ -277,12 +305,17 @@ SELECT erp.anexar_padrao('erp.lancamentos', 'MUTAVEL', 'sinal,valor_assinado');
 -- ------------------------------------------------------------- rateio
 CREATE FUNCTION erp.tg_rateio_regras() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
-DECLARE p record;
+DECLARE p record; v_cc_sol bigint;
 BEGIN
-  SELECT l.empresa_id, l.data_competencia, l.plano_conta_id, l.sinal, l.status, l.estorno_de_id, l.contraparte_empresa_id
+  SELECT l.empresa_id, l.data_competencia, l.plano_conta_id, l.sinal, l.status, l.estorno_de_id, l.contraparte_empresa_id, l.solicitacao_id
     INTO p FROM erp.lancamentos l WHERE l.id = NEW.lancamento_id FOR NO KEY UPDATE;    -- (2) linha do pai antes das filhas
   IF NOT FOUND THEN RETURN NEW; END IF;                                               -- a FK rejeita
-  PERFORM erp.travar_periodo(p.empresa_id, false);
+  PERFORM erp.travar_periodo(p.empresa_id);
+  -- rateio de ESTORNO so nasce do espelho (AFTER INSERT do estorno / propagacao): escrita direta (gatilho em nivel 1) e proibida
+  IF p.estorno_de_id IS NOT NULL AND pg_trigger_depth() <= 1 THEN
+    PERFORM erp.levantar('CT003','O rateio de um estorno e espelhado do original: insercao/alteracao direta e proibida.',
+                         jsonb_build_object('lancamento_id',NEW.lancamento_id));
+  END IF;
   IF erp.periodo_fechado(p.empresa_id, p.data_competencia) THEN
     PERFORM erp.levantar('CT001','Periodo fechado: o rateio nao pode ser alterado.',
       jsonb_build_object('lancamento_id',NEW.lancamento_id,'data_competencia',p.data_competencia));
@@ -294,6 +327,13 @@ BEGIN
     END IF;
     IF NOT NEW.ativo THEN PERFORM erp.levantar('CT005','Linha de rateio nasce ativa.',jsonb_build_object('lancamento_id',NEW.lancamento_id)); END IF;
     NEW.inativado_em := NULL; NEW.inativado_por := NULL;
+    IF p.solicitacao_id IS NOT NULL THEN       -- lancamento de solicitacao: o CC e o da solicitacao aprovada (imutavel)
+      SELECT centro_custo_id INTO v_cc_sol FROM erp.solicitacoes_despesa WHERE id = p.solicitacao_id;
+      IF NEW.centro_custo_id IS DISTINCT FROM v_cc_sol THEN
+        PERFORM erp.levantar('CT003','Lancamento de solicitacao: o centro de custo do rateio deve ser o da solicitacao aprovada.',
+                             jsonb_build_object('lancamento_id',NEW.lancamento_id,'centro_custo_solicitacao',v_cc_sol));
+      END IF;
+    END IF;
     PERFORM erp.validar_cc_analitico(NEW.centro_custo_id, p.empresa_id, p.estorno_de_id IS NULL);
     PERFORM erp.validar_unidade(NEW.unidade_id, p.empresa_id, NEW.centro_custo_id, p.estorno_de_id IS NULL);
   ELSE
@@ -326,7 +366,7 @@ CREATE FUNCTION erp.verificar_rateio(p_lancamento_id bigint) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE l record; n int; soma numeric; fixo numeric; soma_pct numeric; n_pct int;
 BEGIN
-  SELECT valor_total, status INTO l FROM erp.lancamentos WHERE id = p_lancamento_id;
+  SELECT valor_total, status, estorno_de_id INTO l FROM erp.lancamentos WHERE id = p_lancamento_id;
   IF NOT FOUND OR l.status = 'CANCELADO' THEN RETURN; END IF;
   SELECT count(*), coalesce(sum(valor),0), coalesce(sum(valor) FILTER (WHERE tipo_rateio = 'VALOR'),0),
          coalesce(sum(percentual) FILTER (WHERE tipo_rateio = 'PERCENTUAL'),0), count(*) FILTER (WHERE tipo_rateio = 'PERCENTUAL')
@@ -347,6 +387,16 @@ BEGIN
                   AND abs(r.valor - round((l.valor_total - fixo) * r.percentual / 100, 2)) > 0.01) THEN
       PERFORM erp.levantar('CT002','Valor de linha PERCENTUAL diverge de (total - linhas fixas) x percentual (tolerancia 0,01).',jsonb_build_object('lancamento_id',p_lancamento_id));
     END IF;
+  END IF;
+  -- estorno: o rateio ativo e IDENTICO ao do original por (centro de custo, unidade, valor)
+  IF l.estorno_de_id IS NOT NULL AND EXISTS (
+       (SELECT centro_custo_id, unidade_id, valor FROM erp.lancamentos_rateio WHERE lancamento_id = p_lancamento_id AND ativo
+        EXCEPT ALL SELECT centro_custo_id, unidade_id, valor FROM erp.lancamentos_rateio WHERE lancamento_id = l.estorno_de_id AND ativo)
+       UNION ALL
+       (SELECT centro_custo_id, unidade_id, valor FROM erp.lancamentos_rateio WHERE lancamento_id = l.estorno_de_id AND ativo
+        EXCEPT ALL SELECT centro_custo_id, unidade_id, valor FROM erp.lancamentos_rateio WHERE lancamento_id = p_lancamento_id AND ativo)) THEN
+    PERFORM erp.levantar('CT002','O rateio do estorno deve ser identico ao do original (centro de custo, unidade e valor).',
+                         jsonb_build_object('lancamento_id',p_lancamento_id,'estorno_de_id',l.estorno_de_id));
   END IF;
 END $$;
 

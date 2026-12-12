@@ -3,6 +3,8 @@
 #  A) fechar_mes espera o escritor em andamento e inclui no snapshot a linha que ele COMITOU;
 #  B) escritor que chega depois do fechamento recebe CT001;
 #  C) escritor lento (> lock_timeout de 5s) faz fechar_mes falhar com CT006 (repetivel) e o fechamento fica possivel depois.
+#  D) conciliacao (H3): desfazer (UPDATE) e conciliar (INSERT) a mesma transacao de extrato se serializam pelo lock da LINHA da transacao,
+#     tomado ANTES das validacoes e do recalculo de status; o status final e coerente com as conciliacoes ativas.
 # Variaveis: PGHOST PGPORT DB_NAME APP_USER APP_PASSWORD (ver scripts/lib.sh).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../scripts/lib.sh"
@@ -68,5 +70,56 @@ if echo "$ERR" | grep -q "CT006"; then ok "C1 lock_timeout => CT006 (FECHAMENTO_
 wait "$W"
 FID="$(fechar "$M1" 2>&1 | head -1)" || true
 if [[ "$FID" =~ ^[0-9]+$ ]]; then ok "C2 apos o escritor terminar o fechamento e possivel"; else nok "C2 falhou: $FID"; fi
-echo "1..6"
+# ---- D) H3: lock da transacao do extrato antes de validar/recalcular (INSERT x UPDATE concorrentes)
+CUR="$(date +%Y-%m-01)"
+eval "$(S <<SQL
+BEGIN;
+$CTX
+INSERT INTO erp.contas_bancarias(empresa_id,descricao,tipo,data_saldo_inicial) VALUES ($EMP,'Caixa conc H3','CAIXA','2020-01-01') RETURNING id \gset b_
+INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento) VALUES ($EMP,'RECEBER','h3 um',$CONTA,100,'$CUR','$CUR') RETURNING id \gset l1_
+INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento) VALUES ($EMP,'RECEBER','h3 dois',$CONTA,100,'$CUR','$CUR') RETURNING id \gset l2_
+INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento) VALUES ($EMP,'RECEBER','h3 tres',$CONTA,100,'$CUR','$CUR') RETURNING id \gset l3_
+INSERT INTO erp.lancamentos_rateio(lancamento_id,centro_custo_id,unidade_id,tipo_rateio,valor) VALUES (:l1_id,$CC,$EMP,'VALOR',100),(:l2_id,$CC,$EMP,'VALOR',100),(:l3_id,$CC,$EMP,'VALOR',100);
+INSERT INTO erp.lancamentos_liquidacoes(lancamento_id,forma,conta_bancaria_id,data_pagamento,valor) VALUES (:l1_id,'BANCARIA',:b_id,'$CUR',100) RETURNING id \gset q1_
+INSERT INTO erp.lancamentos_liquidacoes(lancamento_id,forma,conta_bancaria_id,data_pagamento,valor) VALUES (:l2_id,'BANCARIA',:b_id,'$CUR',100) RETURNING id \gset q2_
+INSERT INTO erp.lancamentos_liquidacoes(lancamento_id,forma,conta_bancaria_id,data_pagamento,valor) VALUES (:l3_id,'BANCARIA',:b_id,'$CUR',100) RETURNING id \gset q3_
+INSERT INTO erp.extratos_importacoes(conta_bancaria_id,formato,arquivo_nome,arquivo_sha256,data_inicio,data_fim,qtd_transacoes) VALUES (:b_id,'CSV','h3.csv',decode(md5('h3$SUF')||md5('x$SUF'),'hex'),'$CUR','$CUR',2) RETURNING id \gset i_
+INSERT INTO erp.extratos_transacoes(importacao_id,conta_bancaria_id,fitid,data_movimento,valor,descricao) VALUES (:i_id,:b_id,'F1','$CUR',100,'h3 t1') RETURNING id \gset t1_
+INSERT INTO erp.extratos_transacoes(importacao_id,conta_bancaria_id,fitid,data_movimento,valor,descricao) VALUES (:i_id,:b_id,'F2','$CUR',100,'h3 t2') RETURNING id \gset t2_
+INSERT INTO erp.conciliacoes(extrato_transacao_id,liquidacao_id,valor) VALUES (:t1_id,:q1_id,100) RETURNING id \gset c1_
+INSERT INTO erp.conciliacoes(extrato_transacao_id,liquidacao_id,valor) VALUES (:t2_id,:q3_id,100) RETURNING id \gset c2_
+COMMIT;
+\echo T1=:t1_id Q2=:q2_id C1=:c1_id C2=:c2_id
+SQL
+)"
+ST0="$(S -c "SELECT status FROM erp.extratos_transacoes WHERE id=$T1")"
+# A: desfaz duas conciliacoes em UM UPDATE (a 2a linha demora 3s: as AFTER triggers so rodam no fim do comando)
+( S <<SQL >/dev/null 2>&1
+BEGIN;
+$CTX
+UPDATE erp.conciliacoes SET ativo=false, desfeita_motivo='desfeita para teste de concorrencia'
+ || (CASE WHEN id=$C2 AND pg_sleep(3) IS NOT NULL THEN '' ELSE '' END) WHERE id IN ($C1, $C2);
+COMMIT;
+SQL
+) &
+WA=$!
+sleep 1
+# B: concilia outra liquidacao com a MESMA transacao T1 e segura a transacao aberta por mais 3s
+OUT="$(S <<SQL 2>&1
+BEGIN;
+$CTX
+SELECT clock_timestamp() AS t0 \gset
+INSERT INTO erp.conciliacoes(extrato_transacao_id,liquidacao_id,valor) VALUES ($T1,$Q2,100);
+SELECT extract(epoch FROM clock_timestamp() - :'t0'::timestamptz) AS esperou \gset
+SELECT pg_sleep(3);
+COMMIT;
+\echo ESPEROU=:esperou
+SQL
+)"
+wait "$WA"
+ESP="$(echo "$OUT" | sed -n 's/^ESPEROU=//p')"
+if [ -n "$ESP" ] && awk "BEGIN{exit !($ESP >= 1.5)}"; then ok "D1 INSERT de conciliacao aguardou o UPDATE concorrente (lock da transacao do extrato antes das validacoes; esperou ${ESP}s)"; else nok "D1 o INSERT nao aguardou (esperou=${ESP:-?}s): $OUT"; fi
+FIN="$(S -c "SELECT status::text || '/' || erp.status_derivado_transacao(id)::text FROM erp.extratos_transacoes WHERE id=$T1")"
+if [ "$FIN" = "CONCILIADO/CONCILIADO" ]; then ok "D2 status armazenado = status derivado das conciliacoes ativas ($FIN)"; else nok "D2 status inconsistente: $FIN (inicial $ST0)"; fi
+echo "1..8"
 exit $falhas

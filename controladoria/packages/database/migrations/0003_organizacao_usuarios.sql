@@ -36,6 +36,24 @@ COMMENT ON COLUMN erp.usuarios.centro_custo_id IS 'Lotacao do usuario. NAO conce
 COMMENT ON COLUMN erp.usuarios.senha_hash IS 'Hash argon2id gerado pela API; mascarado na auditoria.';
 SELECT erp.anexar_padrao('erp.usuarios', 'MUTAVEL_INATIVAVEL', 'ultimo_login_em', 'senha_hash');
 
+-- Regras de seguranca de usuarios (S2). Os privilegios por coluna (0013) ja impedem erp_app de escrever perfil/ativo/senha_hash;
+-- estas regras valem tambem para erp_admin e para o dono.
+CREATE FUNCTION erp.tg_usuarios_regras() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
+BEGIN
+  IF OLD.id = 1 AND (NEW.perfil <> OLD.perfil OR NEW.ativo <> OLD.ativo OR NEW.senha_hash <> OLD.senha_hash)
+     AND NOT pg_has_role(session_user, 'erp_owner', 'USAGE') THEN
+    PERFORM erp.levantar('CT003','O usuario Sistema (id 1) so e alterado (perfil, ativo, senha) por membros de erp_owner.',
+                         jsonb_build_object('id', OLD.id));
+  END IF;
+  IF NEW.perfil <> OLD.perfil AND erp.contexto_usuario_id() = OLD.id THEN
+    PERFORM erp.levantar('CT005','Um usuario nao pode alterar o proprio perfil.', jsonb_build_object('id', OLD.id));
+  END IF;
+  IF NEW.senha_hash <> OLD.senha_hash THEN NEW.senha_alterada_em := now(); ELSE NEW.senha_alterada_em := OLD.senha_alterada_em; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER b10_regras BEFORE UPDATE ON erp.usuarios FOR EACH ROW EXECUTE FUNCTION erp.tg_usuarios_regras();
+
 -- ---------------------------------------------------------------- empresas_unidades
 CREATE TABLE erp.empresas_unidades (
   id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -153,6 +171,20 @@ CREATE TABLE erp.sessoes_refresh (
   CONSTRAINT ck_sessoes_token CHECK (length(token_hash) = 32),    -- sha256
   CONSTRAINT ck_sessoes_expira CHECK (expira_em > criado_em)
 );
-COMMENT ON TABLE erp.sessoes_refresh IS 'Refresh tokens rotativos (somente hash sha256). Sem auditoria de linha: eventos de login via audit.registrar_evento. Delete fisico permitido (expurgo).';
+COMMENT ON TABLE erp.sessoes_refresh IS 'Refresh tokens rotativos (somente hash sha256, mascarado na auditoria). erp_app: INSERT e UPDATE apenas de revogado_em/motivo_revogacao/substituido_por; DELETE somente erp_job (expurgo de expirados).';
 CREATE INDEX ix_sessoes_usuario_ativas ON erp.sessoes_refresh (usuario_id) WHERE revogado_em IS NULL;  -- sessoes vivas do usuario / revogacao
 CREATE INDEX ix_sessoes_familia ON erp.sessoes_refresh (familia_id);                                   -- revogar familia inteira (reuso detectado)
+
+CREATE FUNCTION erp.tg_sessoes_regras() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM erp.usuarios u WHERE u.id = NEW.usuario_id AND u.ativo) THEN
+    PERFORM erp.levantar('CT005','Sessao so pode ser criada para usuario ativo.', jsonb_build_object('usuario_id', NEW.usuario_id));
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER b10_regras BEFORE INSERT ON erp.sessoes_refresh FOR EACH ROW EXECUTE FUNCTION erp.tg_sessoes_regras();
+-- auditoria com token_hash mascarado; sem TRUNCATE; DELETE existe (somente erp_job tem o privilegio) e e auditado
+CREATE TRIGGER a31_sem_truncate BEFORE TRUNCATE ON erp.sessoes_refresh FOR EACH STATEMENT EXECUTE FUNCTION erp.tg_sem_truncate();
+CREATE TRIGGER z90_auditoria AFTER INSERT OR UPDATE OR DELETE ON erp.sessoes_refresh
+  FOR EACH ROW EXECUTE FUNCTION audit.fn_registrar_alteracao('id', '', 'token_hash');

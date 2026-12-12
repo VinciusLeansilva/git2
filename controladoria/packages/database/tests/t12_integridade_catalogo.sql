@@ -6,6 +6,10 @@ SELECT is_empty($$
     FROM pg_constraint c
    WHERE c.contype = 'f' AND c.connamespace = 'erp'::regnamespace
      AND c.conrelid <> 'erp.parametros_empresa'::regclass   -- 1 linha por empresa: indices nas 7 FKs de conta nao se justificam
+     -- rateio: plano_conta/unidade/contraparte sem indice proprio (0 scans medidos; referenciados nunca sao excluidos nem mudam de chave):
+     -- a DRE por conta/unidade e a eliminacao intercompany usam ix_rateio_dre (index-only) e os snapshots ix_fsc_dre
+     AND NOT (c.conrelid = 'erp.lancamentos_rateio'::regclass AND c.conname IN
+              ('lancamentos_rateio_plano_conta_id_fkey','lancamentos_rateio_unidade_id_fkey','lancamentos_rateio_contraparte_empresa_id_fkey'))
      AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
                         AND a.attname IN ('criado_por','atualizado_por','inativado_por','cancelado_por','aprovado_por','decidido_por','desfeita_por','fechado_por'))
      AND NOT EXISTS (

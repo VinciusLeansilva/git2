@@ -6,8 +6,8 @@ SET search_path = tap, erp, ext;
 SELECT plan(13);
 
 -- 1) uma escrita auditada COMMITADA e a selagem
-SELECT pg_temp.ctx(1, NULL, 'job');
-SELECT set_config('app.usuario_id', '1', false), set_config('app.origem', 'job', false);
+SELECT pg_temp.ctx(1, NULL, 'migracao');
+SELECT set_config('app.usuario_id', '1', false), set_config('app.origem', 'migracao', false);
 INSERT INTO erp.usuarios(nome,email,senha_hash,perfil) VALUES ('Selo Teste','selo@t.com','$argon2id$x','VISUALIZADOR');
 SELECT cmp_ok(audit.selar(), '>', 0::bigint, 'selar cria o primeiro selo (cobre as linhas das migracoes/seeds e do teste)');
 SELECT is_empty($$SELECT * FROM audit.verificar_selos()$$, 'verificar_selos: cadeia integra');

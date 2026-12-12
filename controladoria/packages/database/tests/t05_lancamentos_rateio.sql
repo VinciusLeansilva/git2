@@ -18,23 +18,23 @@ SELECT is((SELECT sinal::int FROM erp.lancamentos WHERE id=pg_temp.r('L1')), 1, 
 SELECT is((SELECT sinal::int FROM erp.lancamentos WHERE id=pg_temp.r('L2')), -1, 'PAGAR: sinal -1');
 SELECT is((SELECT valor_assinado FROM erp.lancamentos WHERE id=pg_temp.r('L2')), -250.55, 'PAGAR: valor_assinado negativo');
 SELECT is((SELECT valor_assinado FROM erp.lancamentos_rateio WHERE lancamento_id=pg_temp.r('L2')), -250.55, 'rateio herda valor_assinado do pai');
-SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','zero',(SELECT id FROM fx WHERE k='DESP'),0,current_date,current_date)$$, '23514', NULL, 'valor_total > 0');
-SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','neg',(SELECT id FROM fx WHERE k='DESP'),-5,current_date,current_date)$$, '23514', NULL, 'valor_total negativo rejeitado');
+SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','zero',(SELECT id FROM fx WHERE k='DESP'),0,erp.hoje(),erp.hoje())$$, '23514', NULL, 'valor_total > 0');
+SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','neg',(SELECT id FROM fx WHERE k='DESP'),-5,erp.hoje(),erp.hoje())$$, '23514', NULL, 'valor_total negativo rejeitado');
 SELECT is((SELECT valor_total FROM erp.lancamentos WHERE id=pg_temp.r('L1')) + 0.10 + 0.20, 1000.30, 'aritmetica decimal exata (0,10+0,20)');
 SELECT ok(NOT has_table_privilege('erp_app','erp.lancamentos','DELETE'), 'erp_app sem DELETE em lancamentos');
 
 -- validacoes de referencia
 UPDATE erp.plano_contas SET ativo=false, motivo_inativacao='conta inativa para o teste' WHERE id=pg_temp.id('DESP3');
-SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','C2',10,current_date)$$, 'CT007', NULL, 'conta sintetica nao recebe lancamento');
-SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','DESP3',10,current_date)$$, 'CT007', NULL, 'conta inativa nao recebe lancamento') ;
-SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','DESP',10,current_date,'EA','CCB')$$, 'CT007', NULL, 'CC de outra empresa');
-SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','DESP',10,current_date,'EA','CCS')$$, 'CT007', NULL, 'CC sintetico nao recebe rateio');
-SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','DESP',10,current_date,'FA')$$, 'CT007', NULL, 'empresa_id deve ser EMPRESA');
-SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,conta_bancaria_id) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,current_date,current_date,(SELECT id FROM fx WHERE k='BB'))$$, 'CT007', NULL, 'conta bancaria de outra empresa');
-SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,status) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,current_date,current_date,'LIQUIDADO')$$, 'CT005', NULL, 'nasce ABERTO ou EFETIVADO (nao liquidado)');
-SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,status,movimenta_caixa) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,current_date,current_date,'ABERTO',false)$$, '23514', NULL, 'sem movimento de caixa => so EFETIVADO/CANCELADO');
-SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,origem) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,current_date,current_date,'JUROS')$$, '23514', NULL, 'JUROS exige lancamento_relacionado_id');
-SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,parcela_numero,parcela_total) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,current_date,current_date,3,2)$$, '23514', NULL, 'parcela_numero <= parcela_total');
+SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','C2',10,erp.hoje())$$, 'CT007', NULL, 'conta sintetica nao recebe lancamento');
+SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','DESP3',10,erp.hoje())$$, 'CT007', NULL, 'conta inativa nao recebe lancamento') ;
+SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','DESP',10,erp.hoje(),'EA','CCB')$$, 'CT007', NULL, 'CC de outra empresa');
+SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','DESP',10,erp.hoje(),'EA','CCS')$$, 'CT007', NULL, 'CC sintetico nao recebe rateio');
+SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','DESP',10,erp.hoje(),'FA')$$, 'CT007', NULL, 'empresa_id deve ser EMPRESA');
+SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,conta_bancaria_id) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,erp.hoje(),erp.hoje(),(SELECT id FROM fx WHERE k='BB'))$$, 'CT007', NULL, 'conta bancaria de outra empresa');
+SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,status) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,erp.hoje(),erp.hoje(),'LIQUIDADO')$$, 'CT005', NULL, 'nasce ABERTO ou EFETIVADO (nao liquidado)');
+SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,status,movimenta_caixa) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,erp.hoje(),erp.hoje(),'ABERTO',false)$$, '23514', NULL, 'sem movimento de caixa => so EFETIVADO/CANCELADO');
+SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,origem) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,erp.hoje(),erp.hoje(),'JUROS')$$, '23514', NULL, 'JUROS exige lancamento_relacionado_id');
+SELECT throws_ok($$INSERT INTO erp.lancamentos(empresa_id,tipo,descricao,plano_conta_id,valor_total,data_competencia,data_vencimento,parcela_numero,parcela_total) VALUES ((SELECT id FROM fx WHERE k='EA'),'PAGAR','x',(SELECT id FROM fx WHERE k='DESP'),10,erp.hoje(),erp.hoje(),3,2)$$, '23514', NULL, 'parcela_numero <= parcela_total');
 
 -- intercompany: contraparte denormalizada, imutavel
 INSERT INTO r SELECT 'LI', pg_temp.novo_lanc('PAGAR','DESP',50,pg_temp.m(0),'EA','CC1','PARB');
@@ -130,7 +130,7 @@ SELECT is((SELECT versao FROM erp.lancamentos_rateio WHERE lancamento_id=pg_temp
 UPDATE erp.lancamentos SET descricao='velha' WHERE id=pg_temp.r('L1') AND versao=1;
 SELECT is((SELECT descricao FROM erp.lancamentos WHERE id=pg_temp.r('L1')), 'lancamento de teste', 'UPDATE ... WHERE versao=<velha> nao altera nada (bloqueio otimista)');
 SELECT throws_ok($$UPDATE erp.lancamentos SET valor_pago=10 WHERE id=(SELECT v FROM r WHERE k='L1')$$, 'CT005', NULL, 'valor_pago so muda por liquidacao');
-SELECT throws_ok($$UPDATE erp.lancamentos SET status='LIQUIDADO', valor_pago=1000.00, data_pagamento=current_date WHERE id=(SELECT v FROM r WHERE k='L1')$$, 'CT005', NULL, 'status LIQUIDADO sem liquidacoes => CT005');
+SELECT throws_ok($$UPDATE erp.lancamentos SET status='LIQUIDADO', valor_pago=1000.00, data_pagamento=erp.hoje() WHERE id=(SELECT v FROM r WHERE k='L1')$$, 'CT005', NULL, 'status LIQUIDADO sem liquidacoes => CT005');
 -- auditoria de lancamento
 SELECT is((SELECT count(*)::int FROM audit.audit_logs WHERE tabela='lancamentos' AND registro_id=pg_temp.r('L1')::text AND acao='INSERT' AND usuario_id=1 AND host(ip)='10.1.2.3'), 1, 'INSERT de lancamento auditado com usuario e IP');
 SELECT is((SELECT dados_anteriores->>'data_competencia' IS NOT NULL AND dados_novos->>'plano_conta_id' IS NOT NULL FROM audit.audit_logs WHERE tabela='lancamentos' AND registro_id=pg_temp.r('L1')::text AND acao='UPDATE' ORDER BY id DESC LIMIT 1), true, 'UPDATE audita antes/depois');

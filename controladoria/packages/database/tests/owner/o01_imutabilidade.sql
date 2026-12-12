@@ -47,16 +47,16 @@ SELECT is_empty($$SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'erp':
 SELECT is_empty($$SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'erp'::regnamespace AND c.relkind = 'r' AND c.relname NOT IN ('sessoes_refresh','fechamentos_saldos_competencia','fechamentos_saldos_caixa') AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgname = 'z90_auditoria')$$, 'toda tabela de negocio (exceto sessoes e snapshots) tem o gatilho de auditoria');
 
 -- fechamento: invariantes no proprio gatilho (inclusive para insercao direta do dono)
-SELECT throws_ok($$INSERT INTO erp.fechamentos_mensais(empresa_id,competencia,total_receitas,total_despesas,resultado,hash_saldos) VALUES ((SELECT id FROM fx WHERE k='EA'),(date_trunc('month', current_date) - interval '1 month')::date,0,0,0,sha256('x'))$$, 'CT005', NULL, 'insercao direta nao pula meses');
-SELECT throws_ok($$INSERT INTO erp.fechamentos_mensais(empresa_id,competencia,total_receitas,total_despesas,resultado,hash_saldos) VALUES ((SELECT id FROM fx WHERE k='EB'),date_trunc('month', current_date)::date,0,0,0,sha256('x'))$$, 'CT005', NULL, 'insercao direta nao fecha o mes corrente');
-SELECT throws_ok($$INSERT INTO erp.fechamentos_mensais(empresa_id,competencia,total_receitas,total_despesas,resultado,hash_saldos) VALUES ((SELECT id FROM fx WHERE k='EA'),(date_trunc('month', current_date) - interval '2 month')::date,10,0,0,sha256('x'))$$, '23514', NULL, 'resultado = receitas - despesas');
+SELECT throws_ok($$INSERT INTO erp.fechamentos_mensais(empresa_id,competencia,total_receitas,total_despesas,resultado,hash_saldos) VALUES ((SELECT id FROM fx WHERE k='EA'),(date_trunc('month', erp.hoje()) - interval '1 month')::date,0,0,0,sha256('x'))$$, 'CT005', NULL, 'insercao direta nao pula meses');
+SELECT throws_ok($$INSERT INTO erp.fechamentos_mensais(empresa_id,competencia,total_receitas,total_despesas,resultado,hash_saldos) VALUES ((SELECT id FROM fx WHERE k='EB'),date_trunc('month', erp.hoje())::date,0,0,0,sha256('x'))$$, 'CT005', NULL, 'insercao direta nao fecha o mes corrente');
+SELECT throws_ok($$INSERT INTO erp.fechamentos_mensais(empresa_id,competencia,total_receitas,total_despesas,resultado,hash_saldos) VALUES ((SELECT id FROM fx WHERE k='EA'),(date_trunc('month', erp.hoje()) - interval '2 month')::date,10,0,0,sha256('x'))$$, '23514', NULL, 'resultado = receitas - despesas');
 SELECT is((SELECT count(*)::int FROM erp.fechamentos_saldos_competencia WHERE fechamento_id=pg_temp.r('F')), 1, 'snapshot do mes fechado');
 -- os triggers de periodo valem tambem para o dono (nao ha bypass por privilegio)
 SELECT throws_ok($$SELECT pg_temp.novo_lanc('PAGAR','DESP',1,pg_temp.m(3)+1)$$, 'CT001', NULL, 'dono tambem respeita o periodo fechado');
 SELECT throws_ok($$UPDATE erp.lancamentos SET descricao='x' WHERE id=(SELECT v FROM r WHERE k='L')$$, 'CT001', NULL, 'dono: UPDATE em periodo fechado => CT001');
 -- fechamento sem contexto
 SELECT pg_temp.ctx(NULL);
-SELECT throws_ok($$SELECT erp.fechar_mes((SELECT id FROM fx WHERE k='EB'), (date_trunc('month', current_date) - interval '5 month')::date)$$, 'CT009', NULL, 'dono sem contexto => CT009');
+SELECT throws_ok($$SELECT erp.fechar_mes((SELECT id FROM fx WHERE k='EB'), (date_trunc('month', erp.hoje()) - interval '5 month')::date)$$, 'CT009', NULL, 'dono sem contexto => CT009');
 SELECT pg_temp.ctx(1);
 
 -- auditoria append-only inclusive para o dono

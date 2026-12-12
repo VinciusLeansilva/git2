@@ -14,6 +14,6 @@ SELECT throws_ok($$UPDATE erp.lancamentos SET descricao='x'$$, '42501', NULL, 's
 SELECT throws_ok($$DELETE FROM erp.lancamentos$$, '42501', NULL, 'sem DELETE');
 SELECT throws_ok($$SELECT erp.fechar_mes(1, '2020-01-01', 'x')$$, '42501', NULL, 'nao executa fechar_mes');
 SELECT throws_ok($$SELECT audit.registrar_evento('LOGIN_FALHA','usuarios','1','{}')$$, '42501', NULL, 'nao registra eventos de auditoria');
-SELECT lives_ok($$SELECT erp.periodo_fechado(1, current_date)$$, 'executa funcoes de leitura (periodo_fechado)');
+SELECT lives_ok($$SELECT erp.periodo_fechado(1, erp.hoje())$$, 'executa funcoes de leitura (periodo_fechado)');
 SELECT * FROM finish();
 ROLLBACK;

@@ -150,7 +150,15 @@ aprovado por Controller, com justificativa.
   só se a carga exigir.
 - **Meta:** DRE de 12 meses em menos de 500 ms (p95).
 
-<!-- RESULTADOS-PERF -->
+**Resultado medido** (`scripts/perf.sh`, uma empresa, 24 meses, triggers e auditoria ligados):
+
+| Medida | Resultado |
+|---|---|
+| Carga | 199.992 lançamentos + 279.988 linhas de rateio + 480.055 linhas de auditoria em 67 s (~3.000 lançamentos/s) |
+| Fechamento de um mês (`erp.fechar_mes`) | 0,05 a 0,07 s |
+| DRE de 12 meses, tudo calculado na hora | 30 ms (leitura só pelo índice, sem tocar a tabela) |
+| DRE de 12 meses, meses fechados pela fotografia + meses abertos na hora | 16 ms, com resultado idêntico ao anterior |
+
 
 ---
 
@@ -199,7 +207,39 @@ aprovado por Controller, com justificativa.
 
 ## 8. Testes desta etapa
 
-<!-- RESULTADOS-TESTES -->
+Como rodar (precisa de um PostgreSQL 16 local): `cd packages/database && scripts/test.sh`. O
+script cria um banco novo, roda o bootstrap sem superusuário, as migrações, os seeds e todos os
+testes. Cada grupo de testes conecta com o papel que a aplicação real vai usar: `erp_app` (API),
+`erp_admin` (telas de administração e login), `erp_job` (tarefas), `erp_leitura` (BI) e dono.
+
+| Bateria | Resultado |
+|---|---|
+| Testes pgTAP (regras de negócio, auditoria, permissões, segurança) | 755 verificações, todas passando |
+| Concorrência com duas sessões simultâneas (fechamento x lançamento, conciliação) | 8 de 8 |
+| Script de migração (checksum, ordem, lock, arquivos sem transação) | 8 de 8 |
+
+**Revisões independentes.** O DDL passou por duas revisões adversariais, cada uma num PostgreSQL
+isolado: uma de banco de dados (integridade, concorrência e desempenho) e uma de segurança
+(privilégios, auditoria, falsificação de identidade, negação de serviço). Elas acharam 30 problemas,
+nenhum crítico de segurança. Os mais graves foram: estorno editável depois de salvo; título
+estornado podendo ser pago de novo; corrida na conciliação; primeiro fechamento sem fotografia dos
+meses anteriores; a API podendo alterar o próprio perfil de usuário; e locks que permitiam travar o
+fechamento. Todos foram corrigidos, cada um com um teste que falhava antes da correção.
+
+**Papéis no banco** (definidos nesta etapa, usados a partir da Etapa 2):
+
+| Papel | Quem usa | Pode |
+|---|---|---|
+| `erp_app` | API, telas do dia a dia | Lançar, ratear, liquidar, conciliar, orçar, fechar mês (o banco confere se o usuário é Controller) |
+| `erp_admin` | API, só telas de administração e login | Criar usuários, mudar perfil, senha e acessos |
+| `erp_job` | Tarefas em segundo plano | Selar a auditoria, criar partições, limpar sessões expiradas |
+| `erp_leitura` | BI e relatórios externos | Só ler dados de negócio; sem auditoria nem senhas |
+| `erp_owner` | Migrações | Dono do esquema; credencial guardada fora do servidor |
+
+Existe também um script opcional de endurecimento (`scripts/hardening-superusuario.sql`), executado
+uma vez por quem tem superusuário no servidor, que impede a API de segurar os locks internos do
+fechamento.
+
 
 ---
 

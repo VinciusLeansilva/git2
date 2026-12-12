@@ -12,7 +12,7 @@ OUT="${1:-$DIR/ddl-completo.sql}"
   echo "--   0000_bootstrap.sql ........ role DBA (LOGIN CREATEROLE, NAO superusuario, dono do banco)"
   echo "--   0001..NNNN ................ login membro de erp_owner, apos SET ROLE erp_owner (todo objeto fica com dono erp_owner)"
   echo "--   seeds/*.sql ............... idem erp_owner; contexto de auditoria: app.usuario_id=1, app.origem='migracao'"
-  echo "--   Aplicacao em runtime ...... login membro de erp_app (nunca dono/superusuario); somente leitura: erp_leitura"
+  echo "--   Aplicacao em runtime ...... login membro de erp_app (e erp_admin p/ gestao de usuarios; erp_job p/ selar/particoes); leitura: erp_leitura; scripts/hardening-superusuario.sql e opcional (superusuario)"
   echo "-- ============================================================================================================"
   echo
   for f in $(ls "$DIR"/migrations/*.sql | sort); do

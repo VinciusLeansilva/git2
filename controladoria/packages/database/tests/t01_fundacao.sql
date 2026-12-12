@@ -19,7 +19,9 @@ SELECT is((SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pr
             WHERE n.nspname IN ('erp','audit') AND has_function_privilege('public', p.oid, 'EXECUTE')), 0, 'nenhuma funcao executavel por PUBLIC');
 SELECT is((SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
             WHERE n.nspname IN ('erp','audit') AND p.prosecdef AND NOT has_function_privilege('erp_app', p.oid, 'EXECUTE')
-              AND p.proname NOT LIKE 'fn\_%'), 0, 'funcoes SECURITY DEFINER publicas (nao-trigger) executaveis por erp_app');
+              AND p.proname NOT LIKE 'fn\_%'
+              AND p.proname NOT IN ('selar','verificar_selos','garantir_particoes','particao_default_com_linhas','_registrar_evento','travar_periodo_exclusivo')), 0,
+          'funcoes SECURITY DEFINER publicas (nao-trigger) executaveis por erp_app (exceto manutencao/erp_job e internas do dono)');
 SELECT is((SELECT count(*)::int FROM pg_roles WHERE rolname IN ('erp_owner','erp_app','erp_leitura') AND (rolsuper OR rolcanlogin)), 0, 'roles de grupo sem login nem superusuario');
 SELECT is((SELECT count(*)::int FROM pg_namespace n WHERE n.nspname IN ('erp','audit','ext')
             AND EXISTS (SELECT 1 FROM pg_roles r WHERE NOT pg_has_role(r.oid,'erp_owner','MEMBER') AND NOT r.rolsuper AND r.rolname NOT LIKE 'pg\_%'

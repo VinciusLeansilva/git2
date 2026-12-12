@@ -10,17 +10,16 @@ CREATE INDEX ix_rateio_dre ON erp.lancamentos_rateio (empresa_id, competencia)
 CREATE INDEX ix_rateio_cc ON erp.lancamentos_rateio (centro_custo_id, competencia) INCLUDE (plano_conta_id, valor_assinado) WHERE vigente;
 -- todas as linhas de um lancamento (ativas e inativas): verificacao diferida, propagacao pai->filhas, espelho de estorno (FK lancamento_id).
 CREATE INDEX ix_rateio_lancamento ON erp.lancamentos_rateio (lancamento_id);
--- analise por unidade de negocio / filial (FK unidade_id).
-CREATE INDEX ix_rateio_unidade ON erp.lancamentos_rateio (unidade_id, competencia) WHERE vigente;
--- DRE de uma conta (FK plano_conta_id); tambem usado por conta_tem_movimento.
-CREATE INDEX ix_rateio_conta ON erp.lancamentos_rateio (plano_conta_id, competencia) WHERE vigente;
-CREATE INDEX ix_rateio_contraparte ON erp.lancamentos_rateio (contraparte_empresa_id) WHERE contraparte_empresa_id IS NOT NULL;  -- eliminacao intercompany (FK)
+-- NAO ha indices de rateio por unidade_id, plano_conta_id nem contraparte_empresa_id (medidos com 0 scans no perf): a DRE por conta/unidade e
+-- a eliminacao intercompany leem ix_rateio_dre (index-only, empresa+competencia, INCLUDE dessas colunas) e os snapshots ix_fsc_dre. Os
+-- registros referenciados (plano_contas, empresas_unidades) nunca sao excluidos nem mudam de chave, entao a verificacao de FK nunca varre
+-- essas colunas (excecao documentada em t12 e docs/modelo-dados.md). Reintroduzir um indice somente com a consulta que o usa.
 -- facts: manter o mapa de visibilidade fresco para index-only scans e autovacuum proativo em tabelas append-heavy
 ALTER TABLE erp.lancamentos_rateio SET (autovacuum_vacuum_scale_factor = 0.02, autovacuum_vacuum_insert_scale_factor = 0.02);
 
 -- ============================================================ lancamentos
 -- aging / contas a pagar e receber: so titulos em aberto (parcial), por vencimento.
-CREATE INDEX ix_lanc_aging ON erp.lancamentos (empresa_id, tipo, data_vencimento) WHERE status IN ('ABERTO','PARCIAL');
+CREATE INDEX ix_lanc_aging ON erp.lancamentos (empresa_id, tipo, data_vencimento) INCLUDE (valor_total, valor_pago, movimenta_caixa) WHERE status IN ('ABERTO','PARCIAL');
 -- listagem por competencia / trava de periodo (FK empresa_id).
 CREATE INDEX ix_lanc_competencia ON erp.lancamentos (empresa_id, data_competencia);
 CREATE INDEX ix_lanc_parceiro ON erp.lancamentos (parceiro_id) WHERE parceiro_id IS NOT NULL;                           -- extrato por cliente/fornecedor (FK)
@@ -32,7 +31,7 @@ CREATE INDEX ix_lanc_contraparte ON erp.lancamentos (contraparte_empresa_id) WHE
 ALTER TABLE erp.lancamentos SET (autovacuum_vacuum_scale_factor = 0.02, autovacuum_vacuum_insert_scale_factor = 0.02);
 
 -- ============================================================ liquidacoes e transferencias (DFC)
-CREATE INDEX ix_liq_conta_data ON erp.lancamentos_liquidacoes (conta_bancaria_id, data_pagamento) WHERE conta_bancaria_id IS NOT NULL;  -- extrato/saldo por conta (FK)
+CREATE INDEX ix_liq_conta_data ON erp.lancamentos_liquidacoes (conta_bancaria_id, data_pagamento) INCLUDE (valor_assinado) WHERE conta_bancaria_id IS NOT NULL;  -- extrato/saldo por conta (FK)
 CREATE INDEX ix_liq_lancamento ON erp.lancamentos_liquidacoes (lancamento_id);                                                          -- liquidacoes de um titulo (FK; pagamento_derivado)
 -- DFC por competencia de caixa: somente liquidacoes BANCARIAS, index-only.
 CREATE INDEX ix_liq_dfc ON erp.lancamentos_liquidacoes (empresa_id, competencia)

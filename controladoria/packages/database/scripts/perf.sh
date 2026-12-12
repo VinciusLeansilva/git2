@@ -11,9 +11,15 @@ TOTAL="${PERF_LANCAMENTOS:-200000}"
 MESES=24; ULTIMO_MES="${PERF_ULTIMO_MES:-2026-12-01}"; FECHAR_ATE="${PERF_FECHAR_ATE:-2026-10-01}"
 POR_MES=$(( TOTAL / MESES ))
 criar_ambiente_local nao >/dev/null
-# Ajuste de planejador recomendado para SSD/NVMe (o padrao 4.0 e de disco rotacional): sem ele o planejador prefere Seq Scan para 12 meses (50% da tabela)
-psql_dba -c "ALTER DATABASE $DB_NAME SET random_page_cost = 1.1"
-echo "tuning: random_page_cost = 1.1 (ALTER DATABASE; recomendado em SSD)"
+# Nota de ajuste (NAO e requisito): random_page_cost = 1.1 e apenas a calibragem usual de SSD/NVMe (o padrao 4.0 e de disco rotacional); com 4.0 o
+# planejador pode preferir Seq Scan na DRE ao vivo de 12 meses (~50% da tabela). O ganho estrutural vem do snapshot (UNION ALL, consulta b), nao do parametro.
+# Por padrao o smoke mede COM o ajuste de SSD; PERF_RANDOM_PAGE_COST=default mede com o padrao do servidor (4.0).
+if [ "${PERF_RANDOM_PAGE_COST:-1.1}" != "default" ]; then
+  psql_dba -c "ALTER DATABASE $DB_NAME SET random_page_cost = ${PERF_RANDOM_PAGE_COST:-1.1}"
+  echo "tuning de SSD (opcional): random_page_cost = ${PERF_RANDOM_PAGE_COST:-1.1} (ALTER DATABASE)"
+else
+  echo "random_page_cost = padrao do servidor"
+fi
 APP() { psql_como "$APP_USER" "$APP_PASSWORD" "$@"; }
 DONO() { psql_como "$MIGRATOR_USER" "$MIGRATOR_PASSWORD" "$@"; }
 CTX="DO \$\$ BEGIN PERFORM set_config('app.usuario_id','1',true), set_config('app.ip','127.0.0.1',true), set_config('app.origem','api',true); END \$\$;"

@@ -131,6 +131,8 @@ LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE t record; l record; tr record; v_perna numeric;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
+    -- trava a linha da transacao ANTES de qualquer validacao/recalculo de status: serializa desfazer x conciliar na mesma transacao
+    PERFORM 1 FROM erp.extratos_transacoes WHERE id = OLD.extrato_transacao_id FOR UPDATE;
     IF NEW.extrato_transacao_id <> OLD.extrato_transacao_id OR NEW.conta_bancaria_id <> OLD.conta_bancaria_id
        OR NEW.liquidacao_id IS DISTINCT FROM OLD.liquidacao_id OR NEW.transferencia_id IS DISTINCT FROM OLD.transferencia_id OR NEW.valor <> OLD.valor THEN
       PERFORM erp.levantar('CT003','Conciliacao e imutavel; desfaca e refaca.', jsonb_build_object('id', OLD.id));
@@ -147,7 +149,7 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  SELECT conta_bancaria_id, status, valor INTO t FROM erp.extratos_transacoes WHERE id = NEW.extrato_transacao_id FOR UPDATE;
+  SELECT conta_bancaria_id, status, valor INTO t FROM erp.extratos_transacoes WHERE id = NEW.extrato_transacao_id FOR UPDATE;   -- lock ANTES das validacoes
   IF NOT FOUND THEN RETURN NEW; END IF;                                  -- a FK rejeita
   NEW.conta_bancaria_id := t.conta_bancaria_id;
   NEW.ativo := true; NEW.desfeita_em := NULL; NEW.desfeita_por := NULL; NEW.desfeita_motivo := NULL;
@@ -186,6 +188,7 @@ CREATE FUNCTION erp.tg_conciliacoes_pos() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE v erp.status_transacao_extrato;
 BEGIN
+  PERFORM 1 FROM erp.extratos_transacoes WHERE id = NEW.extrato_transacao_id FOR UPDATE;   -- ja travada acima; garante o lock antes do recalculo
   v := erp.status_derivado_transacao(NEW.extrato_transacao_id);
   UPDATE erp.extratos_transacoes SET status = v WHERE id = NEW.extrato_transacao_id AND status <> 'IGNORADO' AND status <> v;
   RETURN NULL;

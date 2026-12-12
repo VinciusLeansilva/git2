@@ -59,6 +59,11 @@ BEGIN
     NEW.cancelado_em := NULL; NEW.cancelado_por := NULL; NEW.motivo_cancelamento := NULL;
     v_recalcula := NEW.status = 'PENDENTE'; v_transicao := false;
   ELSE
+    IF OLD.status = 'EFETIVADA' AND NEW.status = 'APROVADA' AND pg_trigger_depth() > 1 AND NOT EXISTS
+         (SELECT 1 FROM erp.lancamentos l WHERE l.solicitacao_id = OLD.id AND l.status <> 'CANCELADO') THEN
+      -- reabertura: unico caminho EFETIVADA -> APROVADA, disparado pelo cancelamento do lancamento (gatilho aninhado); nada mais muda
+      RETURN NEW;
+    END IF;
     IF OLD.status IN ('REJEITADA','CANCELADA','EFETIVADA') THEN
       PERFORM erp.levantar('CT003', format('Solicitacao %s e final.', OLD.status), jsonb_build_object('id', OLD.id));
     END IF;
@@ -91,7 +96,7 @@ BEGIN
 
   IF v_recalcula THEN
     -- serializa analises concorrentes sobre o mesmo (empresa, conta, CC) ANTES de ler realizado/comprometido
-    PERFORM pg_advisory_xact_lock(hashtextextended('orc:' || NEW.empresa_id || ':' || NEW.plano_conta_id || ':' || NEW.centro_custo_id, 0));
+    PERFORM erp.travar_orcamento(NEW.empresa_id, NEW.plano_conta_id, NEW.centro_custo_id);
     SELECT * INTO a FROM erp.analisar_orcamento(NEW.empresa_id, NEW.plano_conta_id, NEW.centro_custo_id, NEW.competencia_prevista, NEW.valor, NEW.id);
     NEW.orcado := a.orcado; NEW.realizado := a.realizado; NEW.comprometido := a.comprometido; NEW.saldo_disponivel := a.saldo_disponivel;
     NEW.excede_orcamento := a.excede; NEW.modo_controle := a.modo; NEW.versao_orcamento_id := a.versao_id;

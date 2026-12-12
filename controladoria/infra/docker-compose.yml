@@ -4,16 +4,18 @@
 # Apos subir, rode as migracoes (ver packages/database/scripts/migrate.sh e docs/modelo-dados.md, secao "Como executar").
 services:
   postgres:
-    image: postgres:16
+    # versao EXATA (patch fixo, a mesma validada nos testes locais); atualize de forma deliberada, nunca por tag flutuante
+    image: postgres:16.15
     container_name: controladoria-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_SUPERUSER:?defina POSTGRES_SUPERUSER no .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
       POSTGRES_DB: postgres
-      # ambiente local: SSD
       POSTGRES_INITDB_ARGS: "--data-checksums"
-    command: ["postgres", "-c", "random_page_cost=1.1", "-c", "log_min_duration_statement=500"]
+    # random_page_cost=1.1 e apenas a calibragem usual de SSD/NVMe (NAO e requisito de corretude nem de desempenho da DRE);
+    # log_parameter_max_length=0: parametros de comandos nunca vao para o log (dados financeiros/pessoais)
+    command: ["postgres", "-c", "random_page_cost=1.1", "-c", "log_min_duration_statement=500", "-c", "log_parameter_max_length=0"]
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"    # somente loopback
     volumes:

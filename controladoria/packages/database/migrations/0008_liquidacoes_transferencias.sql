@@ -12,6 +12,7 @@ CREATE TABLE erp.lancamentos_liquidacoes (
   data_pagamento            date NOT NULL,
   valor                     erp.dinheiro_positivo NOT NULL,
   estorno_de_id             bigint REFERENCES erp.lancamentos_liquidacoes(id),
+  motivo_estorno            text,                  -- obrigatorio (>= 10 caracteres) na linha de reversao
   lote_id                   uuid,
   observacao                text,
   -- denormalizadas (gatilho; nao forjaveis)
@@ -23,6 +24,7 @@ CREATE TABLE erp.lancamentos_liquidacoes (
   criado_em                 timestamptz NOT NULL DEFAULT now(),
   criado_por                bigint NOT NULL DEFAULT erp.contexto_usuario_id() REFERENCES erp.usuarios(id),
   CONSTRAINT uq_liq_estorno UNIQUE (estorno_de_id),
+  CONSTRAINT ck_liq_motivo_estorno CHECK ((estorno_de_id IS NULL AND motivo_estorno IS NULL) OR (estorno_de_id IS NOT NULL AND erp.motivo_valido(motivo_estorno))),
   CONSTRAINT ck_liq_forma CHECK ((forma = 'BANCARIA'   AND conta_bancaria_id IS NOT NULL AND lancamento_abatimento_id IS NULL)
                               OR (forma = 'ABATIMENTO' AND conta_bancaria_id IS NULL AND lancamento_abatimento_id IS NOT NULL))
 );
@@ -43,7 +45,7 @@ DECLARE v_emp bigint; p record; c record; d record; o record; v_liquido numeric;
 BEGIN
   SELECT empresa_id INTO v_emp FROM erp.lancamentos WHERE id = NEW.lancamento_id;
   IF NOT FOUND THEN RETURN NEW; END IF;                                           -- a FK rejeita
-  PERFORM erp.travar_periodo(v_emp, false);                                       -- (1) advisory
+  PERFORM erp.travar_periodo(v_emp);                                              -- (1) advisory
   SELECT empresa_id, plano_conta_id, tipo, status, movimenta_caixa, valor_total, contraparte_empresa_id
     INTO p FROM erp.lancamentos WHERE id = NEW.lancamento_id FOR UPDATE;          -- (2) linha do pai
   NEW.empresa_id := p.empresa_id; NEW.plano_conta_id := p.plano_conta_id; NEW.contraparte_empresa_id := p.contraparte_empresa_id;
@@ -57,7 +59,15 @@ BEGIN
     PERFORM erp.levantar('CT001','Periodo fechado: a data de pagamento cai em mes ja fechado.',
       jsonb_build_object('empresa_id',p.empresa_id,'data_pagamento',NEW.data_pagamento));
   END IF;
-  IF NOT p.movimenta_caixa OR p.status IN ('CANCELADO','EFETIVADO','ESTORNADO') THEN
+  IF NEW.estorno_de_id IS NULL THEN NEW.motivo_estorno := NULL;
+  ELSIF NOT erp.motivo_valido(NEW.motivo_estorno) THEN
+    PERFORM erp.levantar('CT005','Reversao de liquidacao exige justificativa (motivo_estorno) de pelo menos 10 caracteres.',jsonb_build_object('estorno_de_id',NEW.estorno_de_id));
+  END IF;
+  -- titulo com estorno ativo nao recebe NOVAS liquidacoes (as reversoes continuam permitidas, mesmo ESTORNADO)
+  IF NEW.estorno_de_id IS NULL AND EXISTS (SELECT 1 FROM erp.lancamentos e WHERE e.estorno_de_id = NEW.lancamento_id AND e.status <> 'CANCELADO') THEN
+    PERFORM erp.levantar('CT005','Titulo com estorno ativo nao aceita novas liquidacoes (apenas reversoes).',jsonb_build_object('lancamento_id',NEW.lancamento_id));
+  END IF;
+  IF NOT p.movimenta_caixa OR p.status IN ('CANCELADO','EFETIVADO') OR (p.status = 'ESTORNADO' AND NEW.estorno_de_id IS NULL) THEN
     PERFORM erp.levantar('CT005', format('Lancamento %s nao aceita liquidacao.', p.status),
       jsonb_build_object('lancamento_id',NEW.lancamento_id,'status',p.status,'movimenta_caixa',p.movimenta_caixa));
   END IF;
@@ -80,7 +90,7 @@ BEGIN
     IF NOT c.ativo AND NEW.estorno_de_id IS NULL THEN
       PERFORM erp.levantar('CT007','Conta bancaria inativa.',jsonb_build_object('conta_bancaria_id',NEW.conta_bancaria_id));
     END IF;
-  ELSE
+  ELSIF NEW.estorno_de_id IS NULL THEN        -- a reversao do abatimento nao revalida status/valor do desconto (apenas espelha o original)
     SELECT empresa_id, origem, status, tipo, valor_total, lancamento_relacionado_id INTO d FROM erp.lancamentos WHERE id = NEW.lancamento_abatimento_id;
     IF NOT FOUND OR d.origem <> 'DESCONTO' OR d.status <> 'EFETIVADO' OR d.empresa_id <> p.empresa_id OR d.tipo = p.tipo
        OR d.valor_total <> NEW.valor OR d.lancamento_relacionado_id IS DISTINCT FROM NEW.lancamento_id THEN
@@ -102,13 +112,16 @@ CREATE TRIGGER b10_regras BEFORE INSERT ON erp.lancamentos_liquidacoes FOR EACH 
 
 CREATE FUNCTION erp.tg_liquidacoes_pos() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
-DECLARE d record; v_total numeric;
+DECLARE d record; v_total numeric; v_estorno boolean;
 BEGIN
   SELECT pago, ultima INTO d FROM erp.pagamento_derivado(NEW.lancamento_id);
   SELECT valor_total INTO v_total FROM erp.lancamentos WHERE id = NEW.lancamento_id;
+  v_estorno := EXISTS (SELECT 1 FROM erp.lancamentos e WHERE e.estorno_de_id = NEW.lancamento_id AND e.status <> 'CANCELADO');
+  -- estorno ativo: pago < total => ESTORNADO (mesmo com pago = 0); pago = total => LIQUIDADO. Sem estorno ativo: derivado dos pagamentos.
   UPDATE erp.lancamentos
      SET valor_pago = d.pago,
-         status = (CASE WHEN d.pago = 0 THEN 'ABERTO' WHEN d.pago < v_total THEN 'PARCIAL' ELSE 'LIQUIDADO' END)::erp.status_lancamento,
+         status = (CASE WHEN v_estorno AND d.pago < v_total THEN 'ESTORNADO' WHEN d.pago = 0 THEN 'ABERTO'
+                        WHEN d.pago < v_total THEN 'PARCIAL' ELSE 'LIQUIDADO' END)::erp.status_lancamento,
          data_pagamento = CASE WHEN d.pago = v_total THEN d.ultima ELSE NULL END
    WHERE id = NEW.lancamento_id;
   RETURN NULL;
@@ -126,9 +139,11 @@ CREATE TABLE erp.transferencias (
   valor              erp.dinheiro_positivo NOT NULL,
   descricao          varchar(255) NOT NULL,
   estorno_de_id      bigint REFERENCES erp.transferencias(id),
+  motivo_estorno     text,                 -- obrigatorio (>= 10 caracteres) na linha de reversao
   criado_em          timestamptz NOT NULL DEFAULT now(),
   criado_por         bigint NOT NULL DEFAULT erp.contexto_usuario_id() REFERENCES erp.usuarios(id),
   CONSTRAINT uq_transf_estorno UNIQUE (estorno_de_id),
+  CONSTRAINT ck_transf_motivo_estorno CHECK ((estorno_de_id IS NULL AND motivo_estorno IS NULL) OR (estorno_de_id IS NOT NULL AND erp.motivo_valido(motivo_estorno))),
   CONSTRAINT ck_transf_contas CHECK (conta_origem_id <> conta_destino_id)
 );
 COMMENT ON TABLE erp.transferencias IS 'Transferencia entre contas da MESMA empresa (sem efeito na DRE). INSERT-ONLY; reversao = nova linha com estorno_de_id (mesmas contas/valor; o efeito nas contas e invertido).';
@@ -138,7 +153,11 @@ LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE co record; cd record; o record;
 BEGIN
   PERFORM erp.validar_empresa(NEW.empresa_id, 'transferencia');
-  PERFORM erp.travar_periodo(NEW.empresa_id, false);
+  PERFORM erp.travar_periodo(NEW.empresa_id);
+  IF NEW.estorno_de_id IS NULL THEN NEW.motivo_estorno := NULL;
+  ELSIF NOT erp.motivo_valido(NEW.motivo_estorno) THEN
+    PERFORM erp.levantar('CT005','Reversao de transferencia exige justificativa (motivo_estorno) de pelo menos 10 caracteres.',jsonb_build_object('estorno_de_id',NEW.estorno_de_id));
+  END IF;
   IF erp.periodo_fechado(NEW.empresa_id, NEW.data_transferencia) THEN
     PERFORM erp.levantar('CT001','Periodo fechado: a data da transferencia cai em mes ja fechado.',
       jsonb_build_object('empresa_id',NEW.empresa_id,'data_transferencia',NEW.data_transferencia));

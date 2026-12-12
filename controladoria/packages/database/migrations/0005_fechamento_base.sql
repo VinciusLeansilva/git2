@@ -2,10 +2,12 @@
 -- A funcao de fechamento (erp.fechar_mes) vem em 0009, depois das tabelas de lancamentos/liquidacoes que ela agrega.
 --
 -- ORDEM DE LOCKS (documentada tambem em docs/modelo-dados.md), sempre nesta sequencia para evitar deadlock:
---   1) advisory lock do periodo da empresa (pg_advisory_xact_lock[_shared](classe, empresa_id))   [travar_periodo]
+--   1) advisory lock do periodo da empresa (pg_advisory_xact_lock[_shared](classe, empresa_id))   [travar_periodo / travar_periodo_exclusivo]
 --   2) linha do lancamento pai (FOR UPDATE / FOR NO KEY UPDATE)
 --   3) linhas filhas (rateio, liquidacoes) e demais tabelas (solicitacao, conciliacao...)
---   4) advisory de orcamento (hashtextextended('orc:...')) somente em solicitacoes_despesa, antes de ler o realizado
+--   4) advisory de orcamento (erp.travar_orcamento: hashtextextended('orc:...')) somente em solicitacoes_despesa, antes de ler o realizado
+-- As funcoes de lock sao SECURITY DEFINER: erp_app NAO tem EXECUTE nas funcoes pg_advisory_* (hardening; ver scripts/hardening-superusuario.sql),
+-- logo nao consegue tomar a chave de fechamento diretamente.
 
 CREATE FUNCTION erp.classe_lock_periodo() RETURNS int
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$ SELECT 7301 $$;
@@ -72,31 +74,61 @@ $$;
 COMMENT ON FUNCTION erp.periodo_fechado(bigint,date) IS 'Marca d''agua do fechamento: o primeiro fechamento tambem congela os meses anteriores.';
 
 -- Ponto unico de serializacao entre escritas dependentes de periodo (compartilhado) e fechar_mes (exclusivo).
-CREATE FUNCTION erp.travar_periodo(p_empresa_id bigint, p_exclusivo boolean) RETURNS void
-LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+-- SECURITY DEFINER: o dono (erp_owner) detem o EXECUTE explicito de pg_advisory_*; a aplicacao nao chama pg_advisory_* diretamente.
+CREATE FUNCTION erp.travar_periodo(p_empresa_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   -- Em REPEATABLE READ/SERIALIZABLE o snapshot e anterior a espera pelo lock: o fechamento concorrente passaria despercebido.
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     PERFORM erp.levantar('CT005','Operacao dependente de periodo exige isolamento READ COMMITTED.',
                          jsonb_build_object('isolamento', current_setting('transaction_isolation')));
   END IF;
-  IF p_exclusivo THEN
-    PERFORM pg_advisory_xact_lock(erp.classe_lock_periodo(), p_empresa_id::int4);
-  ELSE
-    PERFORM pg_advisory_xact_lock_shared(erp.classe_lock_periodo(), p_empresa_id::int4);
+  PERFORM pg_advisory_xact_lock_shared(erp.classe_lock_periodo(), p_empresa_id::int4);
+END $$;
+COMMENT ON FUNCTION erp.travar_periodo(bigint) IS 'Lock COMPARTILHADO do periodo da empresa (escritores). Exige READ COMMITTED (CT005).';
+
+-- Exclusivo: somente erp_owner (chamado por fechar_mes / gatilho de fechamentos). erp_app nao tem EXECUTE (0013).
+CREATE FUNCTION erp.travar_periodo_exclusivo(p_empresa_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    PERFORM erp.levantar('CT005','Operacao dependente de periodo exige isolamento READ COMMITTED.',
+                         jsonb_build_object('isolamento', current_setting('transaction_isolation')));
   END IF;
+  PERFORM pg_advisory_xact_lock(erp.classe_lock_periodo(), p_empresa_id::int4);
+END $$;
+REVOKE EXECUTE ON FUNCTION erp.travar_periodo_exclusivo(bigint) FROM PUBLIC, erp_app, erp_admin, erp_job;
+
+-- Lock de orcamento (solicitacoes): serializa analises concorrentes sobre (empresa, conta, CC). Ultimo na ordem de locks.
+CREATE FUNCTION erp.travar_orcamento(p_empresa_id bigint, p_plano_conta_id bigint, p_centro_custo_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('orc:' || p_empresa_id || ':' || p_plano_conta_id || ':' || p_centro_custo_id, 0));
 END $$;
 
 CREATE FUNCTION erp.tg_fechamentos_regras() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
-DECLARE v_ultima date;
+DECLARE v_ultima date; v_primeira date;
 BEGIN
   PERFORM erp.validar_empresa(NEW.empresa_id, 'fechamento');
-  PERFORM erp.travar_periodo(NEW.empresa_id, true);
-  IF (NEW.competencia + interval '1 month')::date > current_date THEN
+  PERFORM erp.travar_periodo_exclusivo(NEW.empresa_id);
+  IF (NEW.competencia + interval '1 month')::date > erp.hoje() THEN
     PERFORM erp.levantar('CT005','So e possivel fechar meses ja encerrados.', jsonb_build_object('competencia',NEW.competencia));
   END IF;
   SELECT max(competencia) INTO v_ultima FROM erp.fechamentos_mensais WHERE empresa_id = NEW.empresa_id;
+  IF v_ultima IS NULL THEN
+    -- Primeiro fechamento: so pode ser o mes mais antigo COM movimento (lancamentos, liquidacoes, transferencias); sem dados, qualquer mes.
+    -- A marca d'agua congela tudo antes dele: assim todo mes congelado com movimento tem fechamento + snapshots proprios.
+    SELECT least(
+             (SELECT date_trunc('month', min(l.data_competencia))::date FROM erp.lancamentos l WHERE l.empresa_id = NEW.empresa_id AND l.status <> 'CANCELADO'),
+             (SELECT min(q.competencia) FROM erp.lancamentos_liquidacoes q WHERE q.empresa_id = NEW.empresa_id),
+             (SELECT date_trunc('month', min(t.data_transferencia))::date FROM erp.transferencias t WHERE t.empresa_id = NEW.empresa_id))
+      INTO v_primeira;
+    IF v_primeira IS NOT NULL AND NEW.competencia <> v_primeira THEN
+      PERFORM erp.levantar('CT005','O primeiro fechamento deve ser o mes mais antigo com movimento: '||to_char(v_primeira,'YYYY-MM')||'.',
+                           jsonb_build_object('competencia',NEW.competencia,'primeira_competencia_com_movimento',v_primeira));
+    END IF;
+  END IF;
   IF v_ultima IS NOT NULL AND NEW.competencia <> (v_ultima + interval '1 month')::date THEN
     PERFORM erp.levantar('CT005','O fechamento e sequencial: a proxima competencia e '||to_char((v_ultima + interval '1 month')::date,'YYYY-MM')||'.',
                          jsonb_build_object('competencia',NEW.competencia,'ultima_fechada',v_ultima));

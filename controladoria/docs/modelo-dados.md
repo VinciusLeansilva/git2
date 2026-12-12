@@ -256,11 +256,11 @@ Convenção de variação: **variação = realizado − orçado; favorável ⇔ 
 
 | SQLSTATE | Nome | HTTP | Quando |
 |---|---|---|---|
-| CT001 | PERIODO_FECHADO | 423 | escrita dependente de período fechado (lançamento, rateio, liquidação, transferência) |
+| CT001 | PERIODO_FECHADO | 423 | escrita dependente de período fechado (lançamento, rateio, liquidação, transferência, linha FORECAST de orçamento) |
 | CT002 | RATEIO_INVALIDO | 422 | soma/percentual/linha PERCENTUAL do rateio no COMMIT |
-| CT003 | IMUTAVEL | 409 | DELETE/TRUNCATE físico, UPDATE em INSERT-ONLY/append-only, coluna imutável, registro final |
+| CT003 | IMUTAVEL | 409 | DELETE/TRUNCATE físico, UPDATE em INSERT-ONLY/append-only, coluna imutável, registro final; estorno salvo; rateio de estorno fora do espelho; valor/conta/CC de lançamento vindo de solicitação; perfil/ativo/senha do usuário 1 |
 | CT004 | ORCAMENTO_BLOQUEADO | 422 | solicitação sobre orçamento com política BLOQUEIO |
-| CT005 | ESTADO_INVALIDO | 422 | transição/estado inválido, motivo curto, perfil errado (fechamento, aprovação), isolamento ≠ READ COMMITTED, estorno em período aberto, liquidação em título que não aceita |
+| CT005 | ESTADO_INVALIDO | 422 | transição/estado inválido, motivo curto, perfil errado (fechamento, aprovação), isolamento ≠ READ COMMITTED, estorno em período aberto, liquidação em título que não aceita, nova liquidação em título com estorno ativo (H1), cancelar/alterar DESCONTO referenciado por ABATIMENTO (H2), primeiro fechamento que não é o mês mais antigo com movimento (H4), motivo de estorno ausente (M4), próprio perfil (S2) |
 | CT006 | FECHAMENTO_OCUPADO | 423 | `lock_timeout` ao fechar (repetível) |
 | CT007 | HIERARQUIA_INVALIDA | 422 | referência/hierarquia inválida (empresa, CC, conta, unidade, pai) |
 | CT008 | CONCILIACAO_INVALIDA | 422 | conciliação inconsistente |
@@ -277,52 +277,76 @@ Convenção de variação: **variação = realizado − orçado; favorável ⇔ 
 
 ## 6. Papéis e privilégios
 
-| | `erp_owner` | `erp_app` (API/jobs) | `erp_leitura` (BI) | PUBLIC |
-|---|---|---|---|---|
-| Login | não (membros: migrador/dba) | não (login da API é membro) | não | — |
-| Objetos | dono de todos | — | — | — |
-| `erp.*` tabelas normais | tudo (gatilhos valem também para o dono) | SELECT, INSERT, UPDATE | SELECT | nada |
-| INSERT-ONLY (`lancamentos_liquidacoes`, `transferencias`, `extratos_importacoes`) | tudo (UPDATE barrado por gatilho) | SELECT, INSERT | SELECT | nada |
-| `fechamentos_*`, `plano_contas_tipos` | tudo | **SELECT** (escrita só via `erp.fechar_mes`) | SELECT | nada |
-| DELETE | barrado por gatilho (CT003) | só `usuarios_unidades_acesso`, `usuarios_centros_custo_acesso`, `sessoes_refresh` | não | nada |
-| `usuarios.senha_hash`, `sessoes_refresh` | sim | sim | **não** (grant por coluna) | nada |
-| schema `audit` | tudo (append-only por gatilho) | SELECT em `audit_logs`/`selos`; EXECUTE `registrar_evento`, `selar`, `verificar_selos`, `garantir_particoes`, `particao_default_com_linhas` | **nenhum acesso** (IP/dados pessoais) | nada |
-| EXECUTE | — | funções de `erp` (padrão) exceto `anexar_padrao`; `fechar_mes` só aqui | `empresa_da_unidade`, `periodo_fechado`, `analisar_orcamento` | revogado |
+Cinco grupos NOLOGIN (criados em `0000`): `erp_owner` (dono dos objetos), `erp_app` (API, sem poder administrativo), `erp_admin` (gestão de usuários/acessos), `erp_job` (jobs de auditoria/partições), `erp_leitura` (BI). Logins são membros dos grupos; o login do dia a dia da API é membro de `erp_app` (e de `erp_admin` só no serviço/rotas administrativas).
 
-Funções SECURITY DEFINER (lista fechada, testada em `t11`): `erp.fechar_mes`, `audit.fn_registrar_alteracao`, `audit.registrar_evento`, `audit.selar`, `audit.verificar_selos`, `audit.garantir_particoes`, `audit.particao_default_com_linhas` — dono `erp_owner`, `search_path` fixo, EXECUTE revogado de PUBLIC.
+| | `erp_owner` | `erp_app` | `erp_admin` | `erp_job` | `erp_leitura` | PUBLIC |
+|---|---|---|---|---|---|---|
+| Tabelas normais `erp.*` | tudo (gatilhos valem) | SELECT, INSERT (colunas, sem `id`/geradas), UPDATE | idem `erp_app` | SELECT | SELECT (por tabela) | nada |
+| INSERT-ONLY (liquidações, transferências, importações de extrato) | tudo (UPDATE barrado) | SELECT, INSERT | idem | SELECT | SELECT | nada |
+| `fechamentos_*`, `plano_contas_tipos` | tudo | SELECT (escrita só por `erp.fechar_mes`) | SELECT | SELECT | SELECT | nada |
+| `usuarios` | tudo | INSERT **não**; UPDATE só `nome, tentativas_login_falhas, bloqueado_ate, ultimo_login_em, metadata` | INSERT e UPDATE de `perfil, ativo, motivo_inativacao, senha_hash, email, centro_custo_id` | SELECT | SELECT sem `senha_hash` | nada |
+| `usuarios_unidades_acesso`, `usuarios_centros_custo_acesso` | tudo | SELECT | INSERT, DELETE | SELECT | SELECT | nada |
+| `sessoes_refresh` (auditada, `token_hash` mascarado, sem TRUNCATE) | tudo | SELECT, INSERT (usuário ativo), UPDATE só `revogado_em, motivo_revogacao, substituido_por` | idem UPDATE | SELECT, **DELETE** (expurgo) | nenhum | nada |
+| DELETE em geral | barrado (CT003) | não | só tabelas de acesso | só `sessoes_refresh` | não | nada |
+| schema `audit` | tudo | SELECT; EXECUTE `registrar_evento` (allow-list) | idem | SELECT; EXECUTE `registrar_evento`, `selar`, `verificar_selos`, `garantir_particoes`, `particao_default_com_linhas` | nenhum | nada |
+| Sequências | dono | sem USAGE (identity gerada; INSERT exclui `id`) | idem | — | — | nada |
+| EXECUTE `erp.*` | tudo | padrão exceto `anexar_padrao`, `travar_periodo_exclusivo`, `fechar_mes` | idem `erp_app` | idem | `empresa_da_unidade, periodo_fechado, hoje, analisar_orcamento` | revogado |
 
-Bootstrap sem superusuário (`0000`): roda como um role `dba` (LOGIN CREATEROLE NOSUPERUSER, dono do banco). Cria `erp_owner/erp_app/erp_leitura` (NOLOGIN), schema `ext` (extensões trusted; depois transferido a `erp_owner`), schemas `erp`/`audit`, e revoga tudo de PUBLIC. `SET createrole_self_grant = 'set, inherit'` (PG16) dá ao `dba` o SET/INHERIT nos roles que cria. `pgTAP` (não-trusted) é criado pelo superusuário **somente no banco de teste**.
+Regras de segregação (RBAC): `erp_app` não consegue gravar `perfil`/`ativo`/`senha_hash` (a trava é o privilégio de coluna, não só a aplicação). O usuário 1 (Sistema) só tem perfil/ativo/senha alterados por membros de `erp_owner` (CT003); ninguém altera o próprio perfil (CT005). `fechar_mes` só é executável por membros de `erp_owner`/CONTROLLER via papel dedicado da API de fechamento (perfil validado no banco).
 
-Logins (fora das migrações; exemplo):
+Funções SECURITY DEFINER (lista fechada, testada em `t11`): `erp.fechar_mes`, `erp.travar_periodo`, `erp.travar_periodo_exclusivo`, `erp.travar_orcamento`, `audit.fn_registrar_alteracao`, `audit.registrar_evento` (wrapper com allow-list), `audit.selar`, `audit.verificar_selos`, `audit.garantir_particoes`, `audit.particao_default_com_linhas` — dono `erp_owner`, `search_path` fixo, EXECUTE revogado de PUBLIC. `audit._registrar_evento` (interna, sem allow-list) é só do dono.
+
+Eventos de auditoria permitidos ao wrapper público: `LOGIN_SUCESSO, LOGIN_FALHA, LOGOUT, TOKEN_REUSO_DETECTADO, EXPORTACAO, RELATORIO_GERADO, SENHA_ALTERADA` (`FECHAMENTO` é reservado a `fechar_mes`). Limites: `dados` <= 16 KB, `tabela` <= 63, `registro_id` <= 200, `user_agent` <= 512.
+
+Contexto de auditoria (S5): `app.origem='migracao'` só para membros de `erp_owner`; `'job'` só para membros de `erp_job`; `app.ip` é obrigatório em toda sessão `erp_app`/`erp_admin`. A checagem usa `session_user` (não muda com `SET ROLE`).
+
+Selos (S1): `audit.selos` tem `UNIQUE(xid_de)` e `UNIQUE NULLS NOT DISTINCT(hash_anterior)` (a cadeia não bifurca); `selar()` exige READ COMMITTED e calcula o limite depois do advisory lock.
+
+Bootstrap sem superusuário (`0000`): roda como `dba` (LOGIN CREATEROLE NOSUPERUSER, dono do banco). Cria os 5 grupos, schema `ext`, schemas `erp`/`audit`, revoga tudo de PUBLIC. `createrole_self_grant='set, inherit'` dá ao `dba` SET/INHERIT temporariamente; **ao final do `0000` o dba perde SET e INHERIT dos 5 grupos (mantém só ADMIN)**: não consegue assumir `erp_owner`. A credencial do migrador **equivale ao dono**: guardar offline, usar só no deploy, nunca no runtime. `pgTAP` (não-trusted) é criado pelo superusuário somente no banco de teste.
+
+**Hardening opcional de superusuário** (`scripts/hardening-superusuario.sql`, executado uma vez por cluster por um superusuário; `test.sh`/`perf.sh` o aplicam): revoga de PUBLIC `pg_advisory_*` e `lo_*` (large objects), concede ao `erp_owner` o que as funções SECURITY DEFINER precisam, ao dba as variantes bigint de lock usadas pelo `migrate.sh`, e `GRANT SET ON PARAMETER temp_file_limit` (grant global do cluster) ao dba para criar logins com esse limite. Sem o script o sistema funciona, mas `erp_app` ainda consegue tomar o advisory de período diretamente (negação de serviço) — as funções `travar_*` já são SECURITY DEFINER e testadas com e sem o script.
+
+Logins (fora das migrações; exemplo com limites de papel):
 
 ```sql
 -- como dba:
 SET createrole_self_grant = 'set, inherit';
 CREATE ROLE erp_migrador LOGIN PASSWORD '...' ;          -- migrate.sh concede erp_owner a ele após o 0000
-CREATE ROLE erp_api LOGIN PASSWORD '...' IN ROLE erp_app;
+CREATE ROLE erp_api LOGIN PASSWORD '...' IN ROLE erp_app CONNECTION LIMIT 50;
 ALTER ROLE erp_api SET search_path = erp, ext;
-CREATE ROLE erp_bi  LOGIN PASSWORD '...' IN ROLE erp_leitura;
+ALTER ROLE erp_api SET statement_timeout = '60s';
+ALTER ROLE erp_api SET idle_in_transaction_session_timeout = '30s';
+ALTER ROLE erp_api SET lock_timeout = '10s';
+ALTER ROLE erp_api SET temp_file_limit = '1GB';           -- requer o grant do hardening
+CREATE ROLE erp_bi  LOGIN PASSWORD '...' IN ROLE erp_leitura CONNECTION LIMIT 10;
 ```
+
+Logins de teste: `erp_teste` (união app+admin, usado nos `t*.sql` cujas fixtures criam usuários), `erp_teste_app`, `erp_teste_admin`, `erp_teste_job`, `erp_teste_leitura`, todos com os timeouts acima.
 
 ## 7. Ordem de locks (evita deadlock)
 
 Toda escrita dependente de período obedece à mesma sequência:
 
-1. advisory do período da empresa — `pg_advisory_xact_lock_shared(7301, empresa_id)` (escritores) / `pg_advisory_xact_lock` (`fechar_mes`);
+1. advisory do período da empresa — `erp.travar_periodo(empresa)` (compartilhado, SECURITY DEFINER; escritores) / `erp.travar_periodo_exclusivo(empresa)` (só dono; `fechar_mes`). A assinatura antiga `travar_periodo(bigint, boolean)` foi removida;
 2. linha do lançamento pai (`FOR UPDATE` em liquidação/estorno; `FOR NO KEY UPDATE` em rateio);
 3. linhas filhas e tabelas relacionadas (rateio, liquidações, solicitação, transação de extrato);
-4. (somente solicitações) advisory de orçamento `hashtextextended('orc:...')` — fluxo de solicitação nunca toma o lock de período, logo não há ciclo.
+4. advisory de orçamento `erp.travar_orcamento(empresa, conta, cc)` (SECURITY DEFINER; solicitações e linhas FORECAST) — fluxo de solicitação nunca toma o lock de período, logo não há ciclo.
 
 `fechar_mes` espera os escritores em andamento (que seguram o compartilhado até o COMMIT) e escritores que chegam depois enxergam o período fechado (CT001). Em REPEATABLE READ/SERIALIZABLE o snapshot seria anterior à espera: `travar_periodo` rejeita (CT005). Verificações diferidas (`verificar_rateio`) são O(linhas do lançamento) via `ix_rateio_lancamento`.
 
+Conciliação (H3): o INSERT/UPDATE de `conciliacoes` trava a linha de `extratos_transacoes` `FOR UPDATE` antes de qualquer validação (ramos insert e update), serializando conciliações concorrentes da mesma transação. Soft stall (L4, sem deadlock): se o caminho de UPDATE pegar o lock de linha antes do advisory de período, ele pode esperar atrás de um `fechar_mes` em andamento; o `lock_timeout` o libera (CT006) e nada fica preso em ciclo.
+
 ## 8. Contrato com a API (Etapa 2)
 
-* Toda transação que escreve deve executar, antes: `set_config('app.usuario_id', <id>, true)`, `app.ip` (inet), `app.user_agent`, `app.request_id` (uuid), `app.origem` (`'api'` | `'job'`). Sem isso → CT009. Migrações/seeds usam usuário 1 (Sistema) e `'migracao'` (`scripts/migrate.sh`).
+* Toda transação que escreve deve executar, antes: `set_config('app.usuario_id', <id>, true)`, `app.ip` (inet), `app.user_agent`, `app.request_id` (uuid), `app.origem` (`'api'` | `'job'`; `'migracao'` só dono). Sem isso, ou com origem/IP indevidos para o login → CT009. Migrações/seeds usam usuário 1 (Sistema) e `'migracao'` (`scripts/migrate.sh`).
+* Estorno de lançamento, reversão de liquidação e reversão de transferência exigem `motivo_estorno` (>= 10 caracteres, CT005). O estorno é imutável após salvo e seu rateio vem só do espelho do original (escrita direta → CT003; conferência diferida CT002).
+* Eventos de auditoria da API: somente via `audit.registrar_evento` (allow-list, §6). Jobs: `audit.selar()`/`verificar_selos()`/`garantir_particoes(12)` com login `erp_job`.
+* Datas de negócio usam `erp.hoje()` (`America/Sao_Paulo`), nunca `current_date`.
 * Isolamento **READ COMMITTED** (padrão) em escritas de lançamento/rateio/liquidação/transferência/fechamento (CT005 caso contrário).
 * Mapear CT001/CT006 → 423; CT002/CT004/CT005/CT007/CT008 → 422; CT003 → 409; CT009 → 500 (+ alerta).
 * Atualizações com `WHERE id=$1 AND versao=$2` (0 linhas ⇒ conflito 409).
 * O rateio PERCENTUAL é calculado na API (maior resto) com `valor` materializado; o banco confere.
-* Jobs: `audit.selar()` + exportação dos hashes (WORM); `audit.verificar_selos()`; `audit.garantir_particoes(3)` mensal; reagregação viva × `hash_saldos` dos meses fechados.
+* Jobs: `audit.selar()` + exportação dos hashes (WORM); `audit.verificar_selos()`; `audit.garantir_particoes(12)` mensal (padrão 12 meses; a migração já cria -1..+12); reagregação viva × `hash_saldos` dos meses fechados.
 * Alerta de orçamento em lançamento realizado: `erp.analisar_orcamento` (não bloqueante).
 
 ## 9. Como executar
@@ -333,21 +357,23 @@ cd packages/database
 scripts/test.sh                       # exige: PostgreSQL local, pgTAP (postgresql-16-pgtap), pg_prove
 # smoke de desempenho (~200k lançamentos, 24 meses): recria o ambiente descartável; rode separado do test.sh
 scripts/perf.sh
+# hardening opcional (superusuário, uma vez por cluster): scripts/hardening-superusuario.sql
 # aplicar em um banco real (variáveis em scripts/lib.sh / infra/.env.example)
 DBA_PASSWORD=... MIGRATOR_PASSWORD=... DB_NAME=controladoria scripts/migrate.sh all     # migrations + seeds (SEEDS_DEMO=0 omite o demo)
 scripts/gerar-ddl-completo.sh         # regenera ddl-completo.sql
 ```
 
-`migrate.sh` registra cada arquivo em `public.schema_migrations` (checksum sha256) na mesma transação do arquivo e **recusa** arquivo já aplicado e alterado. `test.sh`/`perf.sh` recriam roles e bancos descartáveis (`controladoria_teste`, `controladoria_perf`): rode um por vez. Contra o `infra/docker-compose.yml`: `SUPER_PSQL="psql -X -v ON_ERROR_STOP=1 -q -h 127.0.0.1 -U postgres" PGPASSWORD=... scripts/test.sh`.
+`migrate.sh` toma um advisory lock de execução (duas migrações não rodam juntas; exit 4 se ocupado), **recusa** arquivo novo que ordena antes do último aplicado (exit 3) e arquivo aplicado e alterado (exit 2), e aceita o cabeçalho `-- migrate:sem-transacao` (para `CREATE INDEX CONCURRENTLY`). Registra cada arquivo em `public.schema_migrations` (checksum sha256) na mesma transação do arquivo e **recusa** arquivo já aplicado e alterado. `test.sh`/`perf.sh` recriam roles e bancos descartáveis e **recusam** nomes de banco que não terminem em `_teste`/`_perf`; `lib.sh` rejeita as senhas de exemplo do `.env.example`. Rode um por vez. Contra o `infra/docker-compose.yml`: `SUPER_PSQL` (array no lib.sh) pode ser sobrescrito: `SUPER_PSQL="psql -X -v ON_ERROR_STOP=1 -q -h 127.0.0.1 -U postgres" PGPASSWORD=... scripts/test.sh`.
 
-Suíte (`packages/database/tests`): `t01..t12` (como login membro de `erp_app`, nunca dono/superusuário), `owner/o01,o02` (adulteração como dono: gatilhos CT003, selos), `leitura/l01` (login `erp_leitura`), `concorrencia.sh` (duas sessões `psql`: `fechar_mes` espera escritor em andamento e inclui a linha comitada; escritor tardio recebe CT001; escritor lento → CT006).
+Suíte (`packages/database/tests`): `t01..t14` (login `erp_teste`, união app+admin; `t13` correções de integridade, `t14` revisão de segurança), `owner/o01..o03` (adulteração como dono), `app/s01` (somente `erp_app`), `admin/a01`, `job/j01,j02`, `leitura/l01`, `migrate_checks.sh` (lock/ordem/checksum/sem-transação do migrate.sh), `concorrencia.sh` (duas sessões `psql`: `fechar_mes` espera escritor em andamento e inclui a linha comitada; escritor tardio recebe CT001; escritor lento → CT006).
 
 ## 10. Desempenho (resumo; números reais no relatório de `perf.sh`)
 
-* Fato da DRE: `ix_rateio_dre (empresa_id, competencia) INCLUDE (plano_conta_id, centro_custo_id, unidade_id, contraparte_empresa_id, valor_assinado) WHERE vigente` → Index Only Scan, Heap Fetches 0 após VACUUM (autovacuum agressivo `scale_factor=0.02` nas tabelas de fato mantém o visibility map). Em SSD use `random_page_cost = 1.1`; com o padrão (4.0) o planejador prefere Seq Scan paralelo quando a consulta lê ≈ 50% da tabela.
+* Fato da DRE: `ix_rateio_dre (empresa_id, competencia) INCLUDE (plano_conta_id, centro_custo_id, unidade_id, contraparte_empresa_id, valor_assinado) WHERE vigente` → Index Only Scan, Heap Fetches 0 após VACUUM (autovacuum agressivo `scale_factor=0.02` nas tabelas de fato mantém o visibility map). `random_page_cost = 1.1` é apenas uma dica de ajuste para SSD, **não requisito**: o plano coberto funciona com o padrão (`PERF_RANDOM_PAGE_COST=default` no `perf.sh` o confirma).
 * Meses fechados são lidos de `fechamentos_saldos_competencia` (tiny); só os abertos agregam ao vivo (`UNION ALL`).
 * Todo índice tem justificativa em `0012_indices.sql`; todo FK (exceto colunas de ator) tem índice (teste `t12`).
-* Carga mensal de lançamentos/rateio com gatilhos ativos ≈ 3,2 mil lançamentos/s (≈ 4,5 mil linhas de rateio/s, 2,4 linhas de auditoria por lançamento).
+* Carga mensal de lançamentos/rateio com gatilhos ativos ≈ 3,0 mil lançamentos/s (≈ 4,2 mil linhas de rateio/s, 2,4 linhas de auditoria por lançamento). `ix_lanc_aging` e `ix_liq_conta_data` ganharam INCLUDE (cobertura de aging/caixa); os índices de rateio por unidade/conta/contraparte (0 scans) foram removidos.
+* **DRE (L3):** ordenar contas pelos segmentos numéricos do código (`string_to_array(codigo,'.')::int[]`), não pela ordem de `ltree`/texto (`1.10` ficaria antes de `1.2`).
 
 ## 11. Pontos para validação do usuário
 
@@ -355,3 +381,15 @@ Suíte (`packages/database/tests`): `t01..t12` (como login membro de `erp_app`, 
 * `parceiro_id` imutável após criação (a contraparte intercompany é um snapshot); corrigir parceiro = cancelar/recriar (período aberto) ou estornar.
 * Somente CONTROLLER fecha mês e aprova orçamento final (segregação de funções); ADMINISTRADOR não.
 * Premissas de [REQUISITOS.md](REQUISITOS.md) marcadas **[premissa]** seguem em aberto.
+
+## 12. Regras adicionadas na revisão (resumo)
+
+* **C1** estorno salvo é imutável; seu rateio só nasce do espelho (depth do gatilho); `verificar_rateio` confere (cc, unidade, valor) contra o original (CT002).
+* **H1** título com estorno ativo rejeita nova liquidação não-reversão; status: estorno ativo e pago<total => ESTORNADO, pago=total => LIQUIDADO; cancelar o estorno recalcula pelos pagamentos.
+* **H2** DESCONTO referenciado por ABATIMENTO não revertido não pode ser cancelado nem mudar valor/conta; reverter o abatimento libera.
+* **H4** primeiro `fechar_mes` só fecha o mês mais antigo com movimento (lançamentos não cancelados, liquidações, transferências), ou qualquer mês se não há dados.
+* **H5** lançamento com `solicitacao_id` tem valor/conta/CC imutáveis (CC do rateio = CC da solicitação); cancelá-lo devolve a solicitação a APROVADA (único caminho EFETIVADA->APROVADA); `uq_lanc_solicitacao` é parcial (`status<>'CANCELADO'`).
+* **M1** `aprovado_por/em` só mudam na transição para APROVADO. **M2** linhas FORECAST de competência fechada: CT001; linhas BUDGET de meses passados só em RASCUNHO (permitido por desenho).
+* **M3** a conciliação **não** é bloqueada por período fechado (é verificação posterior sobre extrato; não altera saldos fechados).
+* **M6 (runbook partição default):** `garantir_particoes` cria 12 meses à frente; o job `erp_job` mensal deve chamá-lo e alarmar se `audit.particao_default_com_linhas()` > 0. Se houver linhas na default: criar a partição do mês faltante com `garantir_particoes`, mover as linhas (`INSERT ... SELECT` + `DELETE` como dono, uma transação, após `DETACH`/`ATTACH` conforme volume) e conferir `verificar_selos`.
+* **S11** `erp.hoje()` em vez de `current_date`. **S12** docker-compose fixa `postgres:16.15` (tag a confirmar no registry) e `log_parameter_max_length=0`.

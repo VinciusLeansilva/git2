@@ -47,7 +47,9 @@ CREATE TABLE audit.selos (
   hash_anterior bytea,
   hash          bytea       NOT NULL,
   criado_em     timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT ck_selos_faixa CHECK (xid_ate > xid_de)
+  CONSTRAINT ck_selos_faixa CHECK (xid_ate > xid_de),
+  CONSTRAINT uq_selos_xid_de UNIQUE (xid_de),                                  -- duas faixas nunca comecam no mesmo xid
+  CONSTRAINT uq_selos_hash_anterior UNIQUE NULLS NOT DISTINCT (hash_anterior)  -- cadeia linear: um unico genesis e um sucessor por selo
 );
 COMMENT ON TABLE audit.selos IS 'Selos encadeados (sha256) sobre faixas de txid de audit_logs. Exportar hashes para armazenamento WORM FORA do banco (job da Etapa 2).';
 
@@ -66,7 +68,7 @@ CREATE TRIGGER a21_sem_truncate   BEFORE TRUNCATE ON audit.selos FOR EACH STATEM
 CREATE TRIGGER a21_sem_truncate   BEFORE TRUNCATE ON audit.audit_logs_default FOR EACH STATEMENT EXECUTE FUNCTION audit.fn_somente_anexar();
 
 -- ---------------------------------------------------------------- particoes mensais
-CREATE FUNCTION audit.garantir_particoes(p_meses_a_frente int DEFAULT 3) RETURNS int
+CREATE FUNCTION audit.garantir_particoes(p_meses_a_frente int DEFAULT 12) RETURNS int
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE
   v_base timestamp := date_trunc('month', now() AT TIME ZONE 'UTC');
@@ -87,7 +89,7 @@ BEGIN
   END LOOP;
   RETURN v_criadas;
 END $$;
-SELECT audit.garantir_particoes(3);
+SELECT audit.garantir_particoes(12);   -- pre-cria -1..+12 meses (a particao DEFAULT e so rede de seguranca; ver runbook em docs/modelo-dados.md)
 
 CREATE FUNCTION audit.particao_default_com_linhas() RETURNS bigint
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS
@@ -97,24 +99,33 @@ COMMENT ON FUNCTION audit.particao_default_com_linhas() IS 'Monitoramento: > 0 s
 -- ---------------------------------------------------------------- contexto e registro
 CREATE FUNCTION audit.fn_contexto(OUT usuario_id bigint, OUT ip inet, OUT user_agent text, OUT request_id uuid, OUT origem text)
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog, ext, pg_temp AS $$
+-- A origem declarada deve ser coerente com QUEM esta conectado (session_user, nao o dono da funcao SECURITY DEFINER):
+--   'migracao' somente membros de erp_owner (migrador); 'job' somente membros de erp_job; sessoes erp_app/erp_admin SEMPRE
+--   informam o IP da requisicao (app.ip), qualquer que seja a origem declarada.
 BEGIN
   usuario_id := erp.contexto_exigir();                                   -- CT009 se ausente
   origem := nullif(current_setting('app.origem', true), '');
   IF origem IS NULL OR origem NOT IN ('api','job','migracao') THEN
     PERFORM erp.levantar('CT009','Contexto de auditoria: app.origem deve ser api, job ou migracao.', jsonb_build_object('app.origem', origem));
   END IF;
+  IF origem = 'migracao' AND NOT pg_has_role(session_user, 'erp_owner', 'USAGE') THEN
+    PERFORM erp.levantar('CT009','Contexto de auditoria: origem migracao e reservada a membros de erp_owner.', jsonb_build_object('app.origem', origem));
+  END IF;
+  IF origem = 'job' AND NOT pg_has_role(session_user, 'erp_job', 'USAGE') THEN
+    PERFORM erp.levantar('CT009','Contexto de auditoria: origem job e reservada a membros de erp_job.', jsonb_build_object('app.origem', origem));
+  END IF;
   BEGIN ip := nullif(current_setting('app.ip', true), '')::inet;
   EXCEPTION WHEN invalid_text_representation THEN
     PERFORM erp.levantar('CT009','Contexto de auditoria: app.ip invalido.', jsonb_build_object('app.ip', current_setting('app.ip', true)));
   END;
-  IF origem = 'api' AND ip IS NULL THEN
-    PERFORM erp.levantar('CT009','Contexto de auditoria: requisicoes da API exigem app.ip.');
+  IF ip IS NULL AND (origem = 'api' OR pg_has_role(session_user, 'erp_app', 'USAGE') OR pg_has_role(session_user, 'erp_admin', 'USAGE')) THEN
+    PERFORM erp.levantar('CT009','Contexto de auditoria: sessoes da API (erp_app/erp_admin) exigem app.ip.');
   END IF;
   BEGIN request_id := nullif(current_setting('app.request_id', true), '')::uuid;
   EXCEPTION WHEN invalid_text_representation THEN
     PERFORM erp.levantar('CT009','Contexto de auditoria: app.request_id invalido (uuid esperado).');
   END;
-  user_agent := nullif(current_setting('app.user_agent', true), '');
+  user_agent := left(nullif(current_setting('app.user_agent', true), ''), 512);   -- teto de 512 caracteres
 END $$;
 
 CREATE FUNCTION audit.fn_registrar_alteracao() RETURNS trigger
@@ -166,18 +177,35 @@ BEGIN
   RETURN NULL;
 END $$;
 
-CREATE FUNCTION audit.registrar_evento(p_evento text, p_tabela text, p_registro_id text, p_dados jsonb DEFAULT '{}'::jsonb) RETURNS void
+-- Interna (somente erp_owner; usada por fechar_mes etc.): sem lista de permitidos.
+CREATE FUNCTION audit._registrar_evento(p_evento text, p_tabela text, p_registro_id text, p_dados jsonb DEFAULT '{}'::jsonb) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE c record;
 BEGIN
   IF p_evento IS NULL OR p_evento !~ '^[A-Z0-9_]{3,60}$' THEN
     PERFORM erp.levantar('CT005','Nome de evento invalido (use MAIUSCULAS_COM_UNDERSCORE).', jsonb_build_object('evento', p_evento));
   END IF;
+  IF p_tabela IS NULL OR length(p_tabela) > 63 OR p_registro_id IS NULL OR length(p_registro_id) > 200
+     OR pg_column_size(coalesce(p_dados, '{}'::jsonb)) > 16384 THEN
+    PERFORM erp.levantar('CT005','Evento excede os limites: tabela <= 63 caracteres, registro_id <= 200, dados <= 16 KB.',
+                         jsonb_build_object('evento', p_evento));
+  END IF;
   SELECT * INTO c FROM audit.fn_contexto();
   INSERT INTO audit.audit_logs (tabela, registro_id, acao, evento, dados_novos, usuario_id, ip, user_agent, request_id, origem)
-  VALUES (p_tabela, p_registro_id, 'EVENTO', p_evento, p_dados, c.usuario_id, c.ip, c.user_agent, c.request_id, c.origem);
+  VALUES (p_tabela, p_registro_id, 'EVENTO', p_evento, coalesce(p_dados, '{}'::jsonb), c.usuario_id, c.ip, c.user_agent, c.request_id, c.origem);
 END $$;
-COMMENT ON FUNCTION audit.registrar_evento(text,text,text,jsonb) IS 'Eventos de aplicacao: LOGIN_SUCESSO, LOGIN_FALHA, EXPORTACAO, FECHAMENTO...';
+COMMENT ON FUNCTION audit._registrar_evento(text,text,text,jsonb) IS 'Interna: grava evento sem lista de permitidos (FECHAMENTO etc.). Sem EXECUTE para a aplicacao.';
+
+-- Publica (API): somente eventos de aplicacao da lista; FECHAMENTO e reservado a erp.fechar_mes.
+CREATE FUNCTION audit.registrar_evento(p_evento text, p_tabela text, p_registro_id text, p_dados jsonb DEFAULT '{}'::jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS $$
+BEGIN
+  IF p_evento IS NULL OR p_evento NOT IN ('LOGIN_SUCESSO','LOGIN_FALHA','LOGOUT','TOKEN_REUSO_DETECTADO','EXPORTACAO','RELATORIO_GERADO','SENHA_ALTERADA') THEN
+    PERFORM erp.levantar('CT005','Evento nao permitido para a aplicacao (FECHAMENTO e reservado ao banco).', jsonb_build_object('evento', p_evento));
+  END IF;
+  PERFORM audit._registrar_evento(p_evento, p_tabela, p_registro_id, p_dados);
+END $$;
+COMMENT ON FUNCTION audit.registrar_evento(text,text,text,jsonb) IS 'Eventos de aplicacao permitidos: LOGIN_SUCESSO, LOGIN_FALHA, LOGOUT, TOKEN_REUSO_DETECTADO, EXPORTACAO, RELATORIO_GERADO, SENHA_ALTERADA. Limites: tabela <= 63, registro_id <= 200, dados <= 16 KB.';
 
 -- ---------------------------------------------------------------- selos (deteccao de adulteracao sem contencao de escrita)
 CREATE FUNCTION audit.fn_hash_faixa(p_de xid8, p_ate xid8, p_anterior bytea, OUT qtd bigint, OUT hash bytea)
@@ -191,9 +219,15 @@ $$;
 CREATE FUNCTION audit.selar() RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS $$
 -- Sela todas as linhas com txid >= ultimo xid_ate e txid < xmin do snapshot (todas essas transacoes ja terminaram).
-DECLARE v_de xid8; v_ant bytea; v_lim xid8 := pg_snapshot_xmin(pg_current_snapshot()); h record; v_id bigint;
+-- READ COMMITTED obrigatorio e o limite e calculado DEPOIS do lock: em RR/SERIALIZABLE o snapshot anterior ao lock
+-- poderia selar uma faixa que ainda recebe transacoes concorrentes.
+DECLARE v_de xid8; v_ant bytea; v_lim xid8; h record; v_id bigint;
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    PERFORM erp.levantar('CT005','audit.selar exige isolamento READ COMMITTED.', jsonb_build_object('isolamento', current_setting('transaction_isolation')));
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('audit.selar', 0));
+  v_lim := pg_snapshot_xmin(pg_current_snapshot());
   SELECT xid_ate, hash INTO v_de, v_ant FROM audit.selos ORDER BY id DESC LIMIT 1;
   v_de := coalesce(v_de, '0'::xid8);
   IF v_lim <= v_de THEN RETURN NULL; END IF;

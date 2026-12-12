@@ -1,12 +1,12 @@
 -- ============================================================================================================
 -- Controladoria v2 -- DDL COMPLETO (PostgreSQL 16)
--- Gerado em: 2026-12-11T01:09:39Z por scripts/gerar-ddl-completo.sh (nao edite: edite migrations/ e regenere).
+-- Gerado em: 2026-12-12T13:52:35Z por scripts/gerar-ddl-completo.sh (nao edite: edite migrations/ e regenere).
 -- Para APLICAR use scripts/migrate.sh (registra checksum, uma transacao por arquivo, role correto por arquivo).
 -- Quem executa cada parte:
 --   0000_bootstrap.sql ........ role DBA (LOGIN CREATEROLE, NAO superusuario, dono do banco)
 --   0001..NNNN ................ login membro de erp_owner, apos SET ROLE erp_owner (todo objeto fica com dono erp_owner)
 --   seeds/*.sql ............... idem erp_owner; contexto de auditoria: app.usuario_id=1, app.origem='migracao'
---   Aplicacao em runtime ...... login membro de erp_app (nunca dono/superusuario); somente leitura: erp_leitura
+--   Aplicacao em runtime ...... login membro de erp_app (e erp_admin p/ gestao de usuarios; erp_job p/ selar/particoes); leitura: erp_leitura; scripts/hardening-superusuario.sql e opcional (superusuario)
 -- ============================================================================================================
 
 -- ############################################################################################################
@@ -25,11 +25,15 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'erp_owner')   THEN CREATE ROLE erp_owner   NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'erp_app')     THEN CREATE ROLE erp_app     NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'erp_leitura') THEN CREATE ROLE erp_leitura NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF;
+  -- erp_job: jobs de manutencao (selos de auditoria, particoes, expurgo de sessoes). erp_admin: pool SEPARADO da API para
+  -- administracao de usuarios/acessos (unico com INSERT/UPDATE de perfil, senha, ativo). Logins ficam em grupos distintos.
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'erp_job')     THEN CREATE ROLE erp_job     NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'erp_admin')   THEN CREATE ROLE erp_admin   NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF;
 END $$;
 
--- Banco fechado para PUBLIC; somente os tres roles de grupo conectam.
+-- Banco fechado para PUBLIC; somente os roles de grupo conectam.
 DO $$ BEGIN EXECUTE format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database()); END $$;
-DO $$ BEGIN EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO erp_owner, erp_app, erp_leitura', current_database()); END $$;
+DO $$ BEGIN EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO erp_owner, erp_app, erp_leitura, erp_job, erp_admin', current_database()); END $$;
 -- Nenhum role alem do dono pode criar objetos em public (que fica apenas com schema_migrations).
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 REVOKE USAGE  ON SCHEMA public FROM PUBLIC;
@@ -44,7 +48,7 @@ CREATE EXTENSION IF NOT EXISTS citext   SCHEMA ext;
 CREATE EXTENSION IF NOT EXISTS ltree    SCHEMA ext;
 CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA ext;
 ALTER SCHEMA ext OWNER TO erp_owner;      -- apos instalar: somente erp_owner tem CREATE em ext
-GRANT USAGE ON SCHEMA ext TO erp_owner, erp_app, erp_leitura;
+GRANT USAGE ON SCHEMA ext TO erp_owner, erp_app, erp_leitura, erp_job, erp_admin;
 
 CREATE SCHEMA erp   AUTHORIZATION erp_owner;
 CREATE SCHEMA audit AUTHORIZATION erp_owner;
@@ -53,6 +57,18 @@ COMMENT ON SCHEMA audit IS 'Trilha de auditoria append-only (particionada) e sel
 COMMENT ON SCHEMA ext   IS 'Extensoes (citext, ltree, pgcrypto). Somente erp_owner pode criar objetos aqui.';
 
 DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = erp, ext', current_database()); END $$;
+
+-- S7: o dba (CREATEROLE) precisou de SET/INHERIT nos roles de grupo apenas para criar schemas/transferir donos acima.
+-- Depois do bootstrap ele mantem somente ADMIN (criar logins e vincular membros); nao pode virar erp_owner nem herdar privilegios.
+-- A credencial do migrador EQUIVALE a erp_owner (dono de todos os objetos): manter OFFLINE, usada apenas por migrate.sh.
+DO $$
+DECLARE r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['erp_owner','erp_app','erp_leitura','erp_job','erp_admin'] LOOP
+    EXECUTE format('REVOKE SET OPTION FOR %I FROM %I', r, current_user);
+    EXECUTE format('REVOKE INHERIT OPTION FOR %I FROM %I', r, current_user);
+  END LOOP;
+END $$;
 
 -- ############################################################################################################
 -- ## 0001_fundacao.sql   [executa como: erp_owner (SET ROLE erp_owner)]
@@ -69,9 +85,9 @@ DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = erp, ext', curre
 ALTER DEFAULT PRIVILEGES FOR ROLE erp_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 -- Funcoes novas em erp: executaveis por erp_app (invoker precisa de EXECUTE nas funcoes chamadas por gatilhos);
 -- 0013_permissoes revoga o que for sensivel (ex.: erp.anexar_padrao). Em audit, EXECUTE e concedido explicitamente.
-ALTER DEFAULT PRIVILEGES FOR ROLE erp_owner IN SCHEMA erp GRANT EXECUTE ON FUNCTIONS TO erp_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE erp_owner IN SCHEMA erp GRANT EXECUTE ON FUNCTIONS TO erp_app, erp_admin, erp_job;
 REVOKE ALL ON SCHEMA erp, audit FROM PUBLIC;
-GRANT USAGE ON SCHEMA erp, audit TO erp_app;
+GRANT USAGE ON SCHEMA erp, audit TO erp_app, erp_admin, erp_job;
 GRANT USAGE ON SCHEMA erp TO erp_leitura;      -- erp_leitura NAO enxerga o schema audit (IP/dados pessoais)
 
 -- ---------------------------------------------------------------- ENUMs
@@ -97,6 +113,12 @@ CREATE TYPE erp.natureza_conta        AS ENUM ('RECEITA','DESPESA');
 CREATE TYPE erp.comportamento_custo   AS ENUM ('VARIAVEL','FIXO');
 
 -- ---------------------------------------------------------------- funcoes de erro e contexto
+-- Fuso de NEGOCIO: toda regra baseada em "hoje" usa America/Sao_Paulo (nao o fuso da sessao nem current_date do servidor).
+CREATE FUNCTION erp.hoje() RETURNS date
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS
+$$ SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date $$;
+COMMENT ON FUNCTION erp.hoje() IS 'Data corrente no fuso de negocio (America/Sao_Paulo). Usar no lugar de current_date em regras de periodo.';
+
 CREATE FUNCTION erp.levantar(p_codigo text, p_mensagem text, p_detalhe jsonb DEFAULT '{}'::jsonb) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 BEGIN
@@ -297,7 +319,9 @@ CREATE TABLE audit.selos (
   hash_anterior bytea,
   hash          bytea       NOT NULL,
   criado_em     timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT ck_selos_faixa CHECK (xid_ate > xid_de)
+  CONSTRAINT ck_selos_faixa CHECK (xid_ate > xid_de),
+  CONSTRAINT uq_selos_xid_de UNIQUE (xid_de),                                  -- duas faixas nunca comecam no mesmo xid
+  CONSTRAINT uq_selos_hash_anterior UNIQUE NULLS NOT DISTINCT (hash_anterior)  -- cadeia linear: um unico genesis e um sucessor por selo
 );
 COMMENT ON TABLE audit.selos IS 'Selos encadeados (sha256) sobre faixas de txid de audit_logs. Exportar hashes para armazenamento WORM FORA do banco (job da Etapa 2).';
 
@@ -316,7 +340,7 @@ CREATE TRIGGER a21_sem_truncate   BEFORE TRUNCATE ON audit.selos FOR EACH STATEM
 CREATE TRIGGER a21_sem_truncate   BEFORE TRUNCATE ON audit.audit_logs_default FOR EACH STATEMENT EXECUTE FUNCTION audit.fn_somente_anexar();
 
 -- ---------------------------------------------------------------- particoes mensais
-CREATE FUNCTION audit.garantir_particoes(p_meses_a_frente int DEFAULT 3) RETURNS int
+CREATE FUNCTION audit.garantir_particoes(p_meses_a_frente int DEFAULT 12) RETURNS int
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE
   v_base timestamp := date_trunc('month', now() AT TIME ZONE 'UTC');
@@ -337,7 +361,7 @@ BEGIN
   END LOOP;
   RETURN v_criadas;
 END $$;
-SELECT audit.garantir_particoes(3);
+SELECT audit.garantir_particoes(12);   -- pre-cria -1..+12 meses (a particao DEFAULT e so rede de seguranca; ver runbook em docs/modelo-dados.md)
 
 CREATE FUNCTION audit.particao_default_com_linhas() RETURNS bigint
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS
@@ -347,24 +371,33 @@ COMMENT ON FUNCTION audit.particao_default_com_linhas() IS 'Monitoramento: > 0 s
 -- ---------------------------------------------------------------- contexto e registro
 CREATE FUNCTION audit.fn_contexto(OUT usuario_id bigint, OUT ip inet, OUT user_agent text, OUT request_id uuid, OUT origem text)
 LANGUAGE plpgsql STABLE SET search_path = pg_catalog, ext, pg_temp AS $$
+-- A origem declarada deve ser coerente com QUEM esta conectado (session_user, nao o dono da funcao SECURITY DEFINER):
+--   'migracao' somente membros de erp_owner (migrador); 'job' somente membros de erp_job; sessoes erp_app/erp_admin SEMPRE
+--   informam o IP da requisicao (app.ip), qualquer que seja a origem declarada.
 BEGIN
   usuario_id := erp.contexto_exigir();                                   -- CT009 se ausente
   origem := nullif(current_setting('app.origem', true), '');
   IF origem IS NULL OR origem NOT IN ('api','job','migracao') THEN
     PERFORM erp.levantar('CT009','Contexto de auditoria: app.origem deve ser api, job ou migracao.', jsonb_build_object('app.origem', origem));
   END IF;
+  IF origem = 'migracao' AND NOT pg_has_role(session_user, 'erp_owner', 'USAGE') THEN
+    PERFORM erp.levantar('CT009','Contexto de auditoria: origem migracao e reservada a membros de erp_owner.', jsonb_build_object('app.origem', origem));
+  END IF;
+  IF origem = 'job' AND NOT pg_has_role(session_user, 'erp_job', 'USAGE') THEN
+    PERFORM erp.levantar('CT009','Contexto de auditoria: origem job e reservada a membros de erp_job.', jsonb_build_object('app.origem', origem));
+  END IF;
   BEGIN ip := nullif(current_setting('app.ip', true), '')::inet;
   EXCEPTION WHEN invalid_text_representation THEN
     PERFORM erp.levantar('CT009','Contexto de auditoria: app.ip invalido.', jsonb_build_object('app.ip', current_setting('app.ip', true)));
   END;
-  IF origem = 'api' AND ip IS NULL THEN
-    PERFORM erp.levantar('CT009','Contexto de auditoria: requisicoes da API exigem app.ip.');
+  IF ip IS NULL AND (origem = 'api' OR pg_has_role(session_user, 'erp_app', 'USAGE') OR pg_has_role(session_user, 'erp_admin', 'USAGE')) THEN
+    PERFORM erp.levantar('CT009','Contexto de auditoria: sessoes da API (erp_app/erp_admin) exigem app.ip.');
   END IF;
   BEGIN request_id := nullif(current_setting('app.request_id', true), '')::uuid;
   EXCEPTION WHEN invalid_text_representation THEN
     PERFORM erp.levantar('CT009','Contexto de auditoria: app.request_id invalido (uuid esperado).');
   END;
-  user_agent := nullif(current_setting('app.user_agent', true), '');
+  user_agent := left(nullif(current_setting('app.user_agent', true), ''), 512);   -- teto de 512 caracteres
 END $$;
 
 CREATE FUNCTION audit.fn_registrar_alteracao() RETURNS trigger
@@ -416,18 +449,35 @@ BEGIN
   RETURN NULL;
 END $$;
 
-CREATE FUNCTION audit.registrar_evento(p_evento text, p_tabela text, p_registro_id text, p_dados jsonb DEFAULT '{}'::jsonb) RETURNS void
+-- Interna (somente erp_owner; usada por fechar_mes etc.): sem lista de permitidos.
+CREATE FUNCTION audit._registrar_evento(p_evento text, p_tabela text, p_registro_id text, p_dados jsonb DEFAULT '{}'::jsonb) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE c record;
 BEGIN
   IF p_evento IS NULL OR p_evento !~ '^[A-Z0-9_]{3,60}$' THEN
     PERFORM erp.levantar('CT005','Nome de evento invalido (use MAIUSCULAS_COM_UNDERSCORE).', jsonb_build_object('evento', p_evento));
   END IF;
+  IF p_tabela IS NULL OR length(p_tabela) > 63 OR p_registro_id IS NULL OR length(p_registro_id) > 200
+     OR pg_column_size(coalesce(p_dados, '{}'::jsonb)) > 16384 THEN
+    PERFORM erp.levantar('CT005','Evento excede os limites: tabela <= 63 caracteres, registro_id <= 200, dados <= 16 KB.',
+                         jsonb_build_object('evento', p_evento));
+  END IF;
   SELECT * INTO c FROM audit.fn_contexto();
   INSERT INTO audit.audit_logs (tabela, registro_id, acao, evento, dados_novos, usuario_id, ip, user_agent, request_id, origem)
-  VALUES (p_tabela, p_registro_id, 'EVENTO', p_evento, p_dados, c.usuario_id, c.ip, c.user_agent, c.request_id, c.origem);
+  VALUES (p_tabela, p_registro_id, 'EVENTO', p_evento, coalesce(p_dados, '{}'::jsonb), c.usuario_id, c.ip, c.user_agent, c.request_id, c.origem);
 END $$;
-COMMENT ON FUNCTION audit.registrar_evento(text,text,text,jsonb) IS 'Eventos de aplicacao: LOGIN_SUCESSO, LOGIN_FALHA, EXPORTACAO, FECHAMENTO...';
+COMMENT ON FUNCTION audit._registrar_evento(text,text,text,jsonb) IS 'Interna: grava evento sem lista de permitidos (FECHAMENTO etc.). Sem EXECUTE para a aplicacao.';
+
+-- Publica (API): somente eventos de aplicacao da lista; FECHAMENTO e reservado a erp.fechar_mes.
+CREATE FUNCTION audit.registrar_evento(p_evento text, p_tabela text, p_registro_id text, p_dados jsonb DEFAULT '{}'::jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS $$
+BEGIN
+  IF p_evento IS NULL OR p_evento NOT IN ('LOGIN_SUCESSO','LOGIN_FALHA','LOGOUT','TOKEN_REUSO_DETECTADO','EXPORTACAO','RELATORIO_GERADO','SENHA_ALTERADA') THEN
+    PERFORM erp.levantar('CT005','Evento nao permitido para a aplicacao (FECHAMENTO e reservado ao banco).', jsonb_build_object('evento', p_evento));
+  END IF;
+  PERFORM audit._registrar_evento(p_evento, p_tabela, p_registro_id, p_dados);
+END $$;
+COMMENT ON FUNCTION audit.registrar_evento(text,text,text,jsonb) IS 'Eventos de aplicacao permitidos: LOGIN_SUCESSO, LOGIN_FALHA, LOGOUT, TOKEN_REUSO_DETECTADO, EXPORTACAO, RELATORIO_GERADO, SENHA_ALTERADA. Limites: tabela <= 63, registro_id <= 200, dados <= 16 KB.';
 
 -- ---------------------------------------------------------------- selos (deteccao de adulteracao sem contencao de escrita)
 CREATE FUNCTION audit.fn_hash_faixa(p_de xid8, p_ate xid8, p_anterior bytea, OUT qtd bigint, OUT hash bytea)
@@ -441,9 +491,15 @@ $$;
 CREATE FUNCTION audit.selar() RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, ext, pg_temp AS $$
 -- Sela todas as linhas com txid >= ultimo xid_ate e txid < xmin do snapshot (todas essas transacoes ja terminaram).
-DECLARE v_de xid8; v_ant bytea; v_lim xid8 := pg_snapshot_xmin(pg_current_snapshot()); h record; v_id bigint;
+-- READ COMMITTED obrigatorio e o limite e calculado DEPOIS do lock: em RR/SERIALIZABLE o snapshot anterior ao lock
+-- poderia selar uma faixa que ainda recebe transacoes concorrentes.
+DECLARE v_de xid8; v_ant bytea; v_lim xid8; h record; v_id bigint;
 BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    PERFORM erp.levantar('CT005','audit.selar exige isolamento READ COMMITTED.', jsonb_build_object('isolamento', current_setting('transaction_isolation')));
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('audit.selar', 0));
+  v_lim := pg_snapshot_xmin(pg_current_snapshot());
   SELECT xid_ate, hash INTO v_de, v_ant FROM audit.selos ORDER BY id DESC LIMIT 1;
   v_de := coalesce(v_de, '0'::xid8);
   IF v_lim <= v_de THEN RETURN NULL; END IF;
@@ -538,6 +594,24 @@ COMMENT ON TABLE  erp.usuarios IS 'Usuarios do sistema (RBAC por perfil). Usuari
 COMMENT ON COLUMN erp.usuarios.centro_custo_id IS 'Lotacao do usuario. NAO concede escopo: escopo = usuarios_unidades_acesso (+ CCs geridos/delegados).';
 COMMENT ON COLUMN erp.usuarios.senha_hash IS 'Hash argon2id gerado pela API; mascarado na auditoria.';
 SELECT erp.anexar_padrao('erp.usuarios', 'MUTAVEL_INATIVAVEL', 'ultimo_login_em', 'senha_hash');
+
+-- Regras de seguranca de usuarios (S2). Os privilegios por coluna (0013) ja impedem erp_app de escrever perfil/ativo/senha_hash;
+-- estas regras valem tambem para erp_admin e para o dono.
+CREATE FUNCTION erp.tg_usuarios_regras() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
+BEGIN
+  IF OLD.id = 1 AND (NEW.perfil <> OLD.perfil OR NEW.ativo <> OLD.ativo OR NEW.senha_hash <> OLD.senha_hash)
+     AND NOT pg_has_role(session_user, 'erp_owner', 'USAGE') THEN
+    PERFORM erp.levantar('CT003','O usuario Sistema (id 1) so e alterado (perfil, ativo, senha) por membros de erp_owner.',
+                         jsonb_build_object('id', OLD.id));
+  END IF;
+  IF NEW.perfil <> OLD.perfil AND erp.contexto_usuario_id() = OLD.id THEN
+    PERFORM erp.levantar('CT005','Um usuario nao pode alterar o proprio perfil.', jsonb_build_object('id', OLD.id));
+  END IF;
+  IF NEW.senha_hash <> OLD.senha_hash THEN NEW.senha_alterada_em := now(); ELSE NEW.senha_alterada_em := OLD.senha_alterada_em; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER b10_regras BEFORE UPDATE ON erp.usuarios FOR EACH ROW EXECUTE FUNCTION erp.tg_usuarios_regras();
 
 -- ---------------------------------------------------------------- empresas_unidades
 CREATE TABLE erp.empresas_unidades (
@@ -656,9 +730,23 @@ CREATE TABLE erp.sessoes_refresh (
   CONSTRAINT ck_sessoes_token CHECK (length(token_hash) = 32),    -- sha256
   CONSTRAINT ck_sessoes_expira CHECK (expira_em > criado_em)
 );
-COMMENT ON TABLE erp.sessoes_refresh IS 'Refresh tokens rotativos (somente hash sha256). Sem auditoria de linha: eventos de login via audit.registrar_evento. Delete fisico permitido (expurgo).';
+COMMENT ON TABLE erp.sessoes_refresh IS 'Refresh tokens rotativos (somente hash sha256, mascarado na auditoria). erp_app: INSERT e UPDATE apenas de revogado_em/motivo_revogacao/substituido_por; DELETE somente erp_job (expurgo de expirados).';
 CREATE INDEX ix_sessoes_usuario_ativas ON erp.sessoes_refresh (usuario_id) WHERE revogado_em IS NULL;  -- sessoes vivas do usuario / revogacao
 CREATE INDEX ix_sessoes_familia ON erp.sessoes_refresh (familia_id);                                   -- revogar familia inteira (reuso detectado)
+
+CREATE FUNCTION erp.tg_sessoes_regras() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM erp.usuarios u WHERE u.id = NEW.usuario_id AND u.ativo) THEN
+    PERFORM erp.levantar('CT005','Sessao so pode ser criada para usuario ativo.', jsonb_build_object('usuario_id', NEW.usuario_id));
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER b10_regras BEFORE INSERT ON erp.sessoes_refresh FOR EACH ROW EXECUTE FUNCTION erp.tg_sessoes_regras();
+-- auditoria com token_hash mascarado; sem TRUNCATE; DELETE existe (somente erp_job tem o privilegio) e e auditado
+CREATE TRIGGER a31_sem_truncate BEFORE TRUNCATE ON erp.sessoes_refresh FOR EACH STATEMENT EXECUTE FUNCTION erp.tg_sem_truncate();
+CREATE TRIGGER z90_auditoria AFTER INSERT OR UPDATE OR DELETE ON erp.sessoes_refresh
+  FOR EACH ROW EXECUTE FUNCTION audit.fn_registrar_alteracao('id', '', 'token_hash');
 
 -- ############################################################################################################
 -- ## 0004_cadastros.sql   [executa como: erp_owner (SET ROLE erp_owner)]
@@ -1076,10 +1164,12 @@ SELECT erp.anexar_padrao('erp.parametros_empresa', 'MUTAVEL', '', '', 'empresa_i
 -- A funcao de fechamento (erp.fechar_mes) vem em 0009, depois das tabelas de lancamentos/liquidacoes que ela agrega.
 --
 -- ORDEM DE LOCKS (documentada tambem em docs/modelo-dados.md), sempre nesta sequencia para evitar deadlock:
---   1) advisory lock do periodo da empresa (pg_advisory_xact_lock[_shared](classe, empresa_id))   [travar_periodo]
+--   1) advisory lock do periodo da empresa (pg_advisory_xact_lock[_shared](classe, empresa_id))   [travar_periodo / travar_periodo_exclusivo]
 --   2) linha do lancamento pai (FOR UPDATE / FOR NO KEY UPDATE)
 --   3) linhas filhas (rateio, liquidacoes) e demais tabelas (solicitacao, conciliacao...)
---   4) advisory de orcamento (hashtextextended('orc:...')) somente em solicitacoes_despesa, antes de ler o realizado
+--   4) advisory de orcamento (erp.travar_orcamento: hashtextextended('orc:...')) somente em solicitacoes_despesa, antes de ler o realizado
+-- As funcoes de lock sao SECURITY DEFINER: erp_app NAO tem EXECUTE nas funcoes pg_advisory_* (hardening; ver scripts/hardening-superusuario.sql),
+-- logo nao consegue tomar a chave de fechamento diretamente.
 
 CREATE FUNCTION erp.classe_lock_periodo() RETURNS int
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$ SELECT 7301 $$;
@@ -1146,31 +1236,61 @@ $$;
 COMMENT ON FUNCTION erp.periodo_fechado(bigint,date) IS 'Marca d''agua do fechamento: o primeiro fechamento tambem congela os meses anteriores.';
 
 -- Ponto unico de serializacao entre escritas dependentes de periodo (compartilhado) e fechar_mes (exclusivo).
-CREATE FUNCTION erp.travar_periodo(p_empresa_id bigint, p_exclusivo boolean) RETURNS void
-LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+-- SECURITY DEFINER: o dono (erp_owner) detem o EXECUTE explicito de pg_advisory_*; a aplicacao nao chama pg_advisory_* diretamente.
+CREATE FUNCTION erp.travar_periodo(p_empresa_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   -- Em REPEATABLE READ/SERIALIZABLE o snapshot e anterior a espera pelo lock: o fechamento concorrente passaria despercebido.
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     PERFORM erp.levantar('CT005','Operacao dependente de periodo exige isolamento READ COMMITTED.',
                          jsonb_build_object('isolamento', current_setting('transaction_isolation')));
   END IF;
-  IF p_exclusivo THEN
-    PERFORM pg_advisory_xact_lock(erp.classe_lock_periodo(), p_empresa_id::int4);
-  ELSE
-    PERFORM pg_advisory_xact_lock_shared(erp.classe_lock_periodo(), p_empresa_id::int4);
+  PERFORM pg_advisory_xact_lock_shared(erp.classe_lock_periodo(), p_empresa_id::int4);
+END $$;
+COMMENT ON FUNCTION erp.travar_periodo(bigint) IS 'Lock COMPARTILHADO do periodo da empresa (escritores). Exige READ COMMITTED (CT005).';
+
+-- Exclusivo: somente erp_owner (chamado por fechar_mes / gatilho de fechamentos). erp_app nao tem EXECUTE (0013).
+CREATE FUNCTION erp.travar_periodo_exclusivo(p_empresa_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    PERFORM erp.levantar('CT005','Operacao dependente de periodo exige isolamento READ COMMITTED.',
+                         jsonb_build_object('isolamento', current_setting('transaction_isolation')));
   END IF;
+  PERFORM pg_advisory_xact_lock(erp.classe_lock_periodo(), p_empresa_id::int4);
+END $$;
+REVOKE EXECUTE ON FUNCTION erp.travar_periodo_exclusivo(bigint) FROM PUBLIC, erp_app, erp_admin, erp_job;
+
+-- Lock de orcamento (solicitacoes): serializa analises concorrentes sobre (empresa, conta, CC). Ultimo na ordem de locks.
+CREATE FUNCTION erp.travar_orcamento(p_empresa_id bigint, p_plano_conta_id bigint, p_centro_custo_id bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('orc:' || p_empresa_id || ':' || p_plano_conta_id || ':' || p_centro_custo_id, 0));
 END $$;
 
 CREATE FUNCTION erp.tg_fechamentos_regras() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
-DECLARE v_ultima date;
+DECLARE v_ultima date; v_primeira date;
 BEGIN
   PERFORM erp.validar_empresa(NEW.empresa_id, 'fechamento');
-  PERFORM erp.travar_periodo(NEW.empresa_id, true);
-  IF (NEW.competencia + interval '1 month')::date > current_date THEN
+  PERFORM erp.travar_periodo_exclusivo(NEW.empresa_id);
+  IF (NEW.competencia + interval '1 month')::date > erp.hoje() THEN
     PERFORM erp.levantar('CT005','So e possivel fechar meses ja encerrados.', jsonb_build_object('competencia',NEW.competencia));
   END IF;
   SELECT max(competencia) INTO v_ultima FROM erp.fechamentos_mensais WHERE empresa_id = NEW.empresa_id;
+  IF v_ultima IS NULL THEN
+    -- Primeiro fechamento: so pode ser o mes mais antigo COM movimento (lancamentos, liquidacoes, transferencias); sem dados, qualquer mes.
+    -- A marca d'agua congela tudo antes dele: assim todo mes congelado com movimento tem fechamento + snapshots proprios.
+    SELECT least(
+             (SELECT date_trunc('month', min(l.data_competencia))::date FROM erp.lancamentos l WHERE l.empresa_id = NEW.empresa_id AND l.status <> 'CANCELADO'),
+             (SELECT min(q.competencia) FROM erp.lancamentos_liquidacoes q WHERE q.empresa_id = NEW.empresa_id),
+             (SELECT date_trunc('month', min(t.data_transferencia))::date FROM erp.transferencias t WHERE t.empresa_id = NEW.empresa_id))
+      INTO v_primeira;
+    IF v_primeira IS NOT NULL AND NEW.competencia <> v_primeira THEN
+      PERFORM erp.levantar('CT005','O primeiro fechamento deve ser o mes mais antigo com movimento: '||to_char(v_primeira,'YYYY-MM')||'.',
+                           jsonb_build_object('competencia',NEW.competencia,'primeira_competencia_com_movimento',v_primeira));
+    END IF;
+  END IF;
   IF v_ultima IS NOT NULL AND NEW.competencia <> (v_ultima + interval '1 month')::date THEN
     PERFORM erp.levantar('CT005','O fechamento e sequencial: a proxima competencia e '||to_char((v_ultima + interval '1 month')::date,'YYYY-MM')||'.',
                          jsonb_build_object('competencia',NEW.competencia,'ultima_fechada',v_ultima));
@@ -1378,6 +1498,11 @@ BEGIN
   IF NEW.empresa_id <> OLD.empresa_id OR NEW.ano <> OLD.ano OR NEW.tipo <> OLD.tipo THEN
     PERFORM erp.levantar('CT003','empresa_id, ano e tipo da versao sao imutaveis.', jsonb_build_object('id',OLD.id));
   END IF;
+  -- aprovado_* so mudam na transicao para APROVADO e cancelado_* so na transicao para CANCELADO: valores forjados sao descartados
+  IF NOT (NEW.status = 'APROVADO' AND OLD.status <> 'APROVADO') THEN NEW.aprovado_em := OLD.aprovado_em; NEW.aprovado_por := OLD.aprovado_por; END IF;
+  IF NOT (NEW.status = 'CANCELADO' AND OLD.status <> 'CANCELADO') THEN
+    NEW.cancelado_em := OLD.cancelado_em; NEW.cancelado_por := OLD.cancelado_por; NEW.motivo_cancelamento := OLD.motivo_cancelamento;
+  END IF;
 
   IF NEW.status = OLD.status THEN
     IF OLD.status <> 'RASCUNHO' AND (to_jsonb(NEW) - 'atualizado_em' - 'atualizado_por' - 'versao') IS DISTINCT FROM (to_jsonb(OLD) - 'atualizado_em' - 'atualizado_por' - 'versao') THEN
@@ -1438,16 +1563,26 @@ SELECT erp.anexar_padrao('erp.orcamentos_versoes', 'MUTAVEL');
 -- ------------------------------------------------------------- gatilhos: linhas
 CREATE FUNCTION erp.tg_orcamentos_regras() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
-DECLARE v record; v_nat erp.natureza_conta;
+DECLARE v record; v_nat erp.natureza_conta; v_pre record;
 BEGIN
   IF TG_OP = 'UPDATE' AND NEW.versao_id <> OLD.versao_id THEN
     PERFORM erp.levantar('CT003','versao_id da linha e imutavel.', jsonb_build_object('id',OLD.id));
   END IF;
-  SELECT id, empresa_id, ano, status INTO v FROM erp.orcamentos_versoes WHERE id = NEW.versao_id FOR SHARE;
+  -- FORECAST: linhas de competencia FECHADA sao imutaveis (CT001). O lock de periodo vem ANTES das linhas (ordem de locks).
+  SELECT empresa_id, tipo INTO v_pre FROM erp.orcamentos_versoes WHERE id = NEW.versao_id;
+  IF FOUND AND v_pre.tipo = 'FORECAST' THEN PERFORM erp.travar_periodo(v_pre.empresa_id); END IF;
+  SELECT id, empresa_id, ano, status, tipo INTO v FROM erp.orcamentos_versoes WHERE id = NEW.versao_id FOR SHARE;
   IF NOT FOUND THEN RETURN NEW; END IF;      -- a FK rejeita
   IF v.status <> 'RASCUNHO' THEN
     PERFORM erp.levantar('CT003', format('Linhas de orcamento so mudam com a versao em RASCUNHO (atual: %s).', v.status),
                          jsonb_build_object('versao_id',v.id,'status',v.status));
+  END IF;
+  IF v.tipo = 'FORECAST' THEN
+    IF NEW.mes BETWEEN 1 AND 12 AND erp.periodo_fechado(v.empresa_id, make_date(NEW.ano::int, NEW.mes::int, 1))
+       OR (TG_OP = 'UPDATE' AND OLD.mes BETWEEN 1 AND 12 AND erp.periodo_fechado(v.empresa_id, make_date(OLD.ano::int, OLD.mes::int, 1))) THEN
+      PERFORM erp.levantar('CT001','Periodo fechado: linhas de FORECAST de competencia fechada nao podem ser criadas nem alteradas.',
+                           jsonb_build_object('versao_id',v.id,'ano',NEW.ano,'mes',NEW.mes));
+    END IF;
   END IF;
   NEW.empresa_id := v.empresa_id;
   IF NEW.ano <> v.ano THEN
@@ -1552,6 +1687,7 @@ CREATE TABLE erp.lancamentos (
   cancelado_em               timestamptz,
   cancelado_por              bigint REFERENCES erp.usuarios(id),
   motivo_cancelamento        text,
+  motivo_estorno             text,                                            -- obrigatorio (>= 10 caracteres) no lancamento de estorno
   observacoes                text,
   metadata                   jsonb NOT NULL DEFAULT '{}'::jsonb,
   criado_em                  timestamptz NOT NULL DEFAULT now(),
@@ -1559,12 +1695,12 @@ CREATE TABLE erp.lancamentos (
   atualizado_em              timestamptz,
   atualizado_por             bigint REFERENCES erp.usuarios(id),
   versao                     integer NOT NULL DEFAULT 1,
-  CONSTRAINT uq_lanc_solicitacao UNIQUE (solicitacao_id),
   CONSTRAINT ck_lanc_cancelamento CHECK ((status = 'CANCELADO') = (cancelado_em IS NOT NULL AND cancelado_por IS NOT NULL AND motivo_cancelamento IS NOT NULL)),
   CONSTRAINT ck_lanc_motivo CHECK (status <> 'CANCELADO' OR erp.motivo_valido(motivo_cancelamento)),
   CONSTRAINT ck_lanc_efetivado_sem_caixa CHECK (status <> 'EFETIVADO' OR NOT movimenta_caixa),
   CONSTRAINT ck_lanc_sem_caixa_status CHECK (movimenta_caixa OR status IN ('EFETIVADO','CANCELADO')),
   CONSTRAINT ck_lanc_estorno CHECK ((origem = 'ESTORNO') = (estorno_de_id IS NOT NULL)),
+  CONSTRAINT ck_lanc_motivo_estorno CHECK ((estorno_de_id IS NULL AND motivo_estorno IS NULL) OR (estorno_de_id IS NOT NULL AND erp.motivo_valido(motivo_estorno))),
   CONSTRAINT ck_lanc_estorno_sem_caixa CHECK (origem <> 'ESTORNO' OR NOT movimenta_caixa),
   CONSTRAINT ck_lanc_relacionado CHECK (origem NOT IN ('JUROS','MULTA','DESCONTO','RECLASSIFICACAO') OR lancamento_relacionado_id IS NOT NULL),
   CONSTRAINT ck_lanc_reclassificacao CHECK (origem <> 'RECLASSIFICACAO' OR NOT movimenta_caixa),
@@ -1584,6 +1720,8 @@ CREATE TABLE erp.lancamentos (
 COMMENT ON TABLE erp.lancamentos IS 'Titulos a pagar/receber (modelo gerencial de lancamento unico). Nunca excluidos: cancelamento com justificativa; periodos fechados so se corrigem por estorno em periodo aberto.';
 COMMENT ON COLUMN erp.lancamentos.sinal IS 'RECEBER +1 / PAGAR -1, invertido quando e estorno.';
 COMMENT ON COLUMN erp.lancamentos.valor_assinado IS 'valor_total * sinal (efeito no resultado).';
+-- um lancamento ativo por solicitacao; cancelar o lancamento libera a solicitacao (volta a APROVADA) para um novo
+CREATE UNIQUE INDEX uq_lanc_solicitacao ON erp.lancamentos (solicitacao_id) WHERE status <> 'CANCELADO';
 CREATE UNIQUE INDEX uq_lanc_estorno_ativo ON erp.lancamentos (estorno_de_id) WHERE status <> 'CANCELADO';   -- um estorno ativo por original
 
 CREATE TABLE erp.lancamentos_rateio (
@@ -1622,7 +1760,7 @@ LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE o record; c record; v_emp_parceiro bigint;
 BEGIN
   PERFORM erp.validar_empresa(NEW.empresa_id, 'lancamento');
-  PERFORM erp.travar_periodo(NEW.empresa_id, false);                       -- (1) advisory do periodo
+  PERFORM erp.travar_periodo(NEW.empresa_id);                              -- (1) advisory do periodo
   IF erp.periodo_fechado(NEW.empresa_id, NEW.data_competencia) THEN
     PERFORM erp.levantar('CT001','Periodo fechado: a competencia informada nao aceita novos lancamentos.',
       jsonb_build_object('empresa_id',NEW.empresa_id,'data_competencia',NEW.data_competencia));
@@ -1631,6 +1769,9 @@ BEGIN
   NEW.cancelado_em := NULL; NEW.cancelado_por := NULL; NEW.motivo_cancelamento := NULL;
 
   IF NEW.estorno_de_id IS NOT NULL THEN
+    IF NOT erp.motivo_valido(NEW.motivo_estorno) THEN
+      PERFORM erp.levantar('CT005','Estorno exige justificativa (motivo_estorno) de pelo menos 10 caracteres.',jsonb_build_object('estorno_de_id',NEW.estorno_de_id));
+    END IF;
     SELECT * INTO o FROM erp.lancamentos WHERE id = NEW.estorno_de_id FOR UPDATE;           -- (2) linha do original
     IF NOT FOUND THEN PERFORM erp.levantar('CT005','Lancamento original do estorno inexistente.',jsonb_build_object('estorno_de_id',NEW.estorno_de_id)); END IF;
     IF NOT erp.periodo_fechado(o.empresa_id, o.data_competencia) THEN
@@ -1649,6 +1790,7 @@ BEGIN
     NEW.status := 'EFETIVADO'; NEW.movimenta_caixa := false;
     NEW.parceiro_id := o.parceiro_id; NEW.contraparte_empresa_id := o.contraparte_empresa_id;
   ELSE
+    NEW.motivo_estorno := NULL;
     IF NEW.status NOT IN ('ABERTO','EFETIVADO') THEN
       PERFORM erp.levantar('CT005','Status inicial invalido: use ABERTO (ou EFETIVADO para lancamento sem caixa).',jsonb_build_object('status',NEW.status));
     END IF;
@@ -1687,7 +1829,17 @@ BEGIN
      OR NEW.lancamento_relacionado_id IS DISTINCT FROM OLD.lancamento_relacionado_id THEN
     PERFORM erp.levantar('CT003','empresa_id, tipo, origem, parceiro_id, estorno_de_id, solicitacao_id e lancamento_relacionado_id sao imutaveis.',jsonb_build_object('id',OLD.id));
   END IF;
-  PERFORM erp.travar_periodo(OLD.empresa_id, false);
+  -- estorno salvo e imutavel (so se cancela, com motivo, enquanto o periodo esta aberto)
+  IF NEW.motivo_estorno IS DISTINCT FROM OLD.motivo_estorno
+     OR (OLD.estorno_de_id IS NOT NULL AND (NEW.valor_total <> OLD.valor_total OR NEW.plano_conta_id <> OLD.plano_conta_id
+         OR NEW.data_competencia <> OLD.data_competencia OR NEW.descricao IS DISTINCT FROM OLD.descricao)) THEN
+    PERFORM erp.levantar('CT003','Lancamento de estorno e imutavel: valor, conta, competencia, descricao e motivo nao mudam (apenas cancelamento com motivo).',jsonb_build_object('id',OLD.id));
+  END IF;
+  -- lancamento nascido de solicitacao aprovada: valor e conta imutaveis (o centro de custo e fixado no rateio, ver tg_rateio_regras)
+  IF OLD.solicitacao_id IS NOT NULL AND (NEW.valor_total <> OLD.valor_total OR NEW.plano_conta_id <> OLD.plano_conta_id) THEN
+    PERFORM erp.levantar('CT003','Lancamento de solicitacao: valor_total e plano_conta_id sao imutaveis (cancele para reabrir a solicitacao).',jsonb_build_object('id',OLD.id,'solicitacao_id',OLD.solicitacao_id));
+  END IF;
+  PERFORM erp.travar_periodo(OLD.empresa_id);
 
   IF erp.periodo_fechado(OLD.empresa_id, OLD.data_competencia) THEN
     -- periodo fechado: so o fluxo de pagamento/estorno (status, valor_pago, data_pagamento) pode mudar
@@ -1707,6 +1859,13 @@ BEGIN
 
   IF OLD.status = 'CANCELADO' THEN
     PERFORM erp.levantar('CT003','Lancamento cancelado e imutavel.',jsonb_build_object('id',OLD.id));
+  END IF;
+
+  -- DESCONTO abatido por liquidacao ABATIMENTO nao revertida: nao se cancela nem muda valor/conta
+  IF OLD.origem = 'DESCONTO' AND (NEW.status = 'CANCELADO' OR NEW.valor_total <> OLD.valor_total OR NEW.plano_conta_id <> OLD.plano_conta_id)
+     AND EXISTS (SELECT 1 FROM erp.lancamentos_liquidacoes q WHERE q.lancamento_abatimento_id = OLD.id AND q.estorno_de_id IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM erp.lancamentos_liquidacoes r WHERE r.estorno_de_id = q.id)) THEN
+    PERFORM erp.levantar('CT005','Desconto utilizado em abatimento: reverta a liquidacao ABATIMENTO antes de cancelar ou alterar valor/conta.',jsonb_build_object('id',OLD.id));
   END IF;
 
   -- cancelamento (soft delete)
@@ -1739,8 +1898,8 @@ BEGIN
     END IF;
     IF NEW.status IS DISTINCT FROM OLD.status THEN
       v_estorno_ativo := EXISTS (SELECT 1 FROM erp.lancamentos e WHERE e.estorno_de_id = OLD.id AND e.status <> 'CANCELADO');
-      IF NEW.status = 'ESTORNADO' AND NOT (OLD.status IN ('ABERTO','PARCIAL') AND v_estorno_ativo) THEN
-        PERFORM erp.levantar('CT005','ESTORNADO so e atribuido por um estorno ativo de titulo ABERTO/PARCIAL.',jsonb_build_object('id',OLD.id));
+      IF NEW.status = 'ESTORNADO' AND NOT (OLD.status IN ('ABERTO','PARCIAL','LIQUIDADO') AND v_estorno_ativo) THEN
+        PERFORM erp.levantar('CT005','ESTORNADO so e atribuido por um estorno ativo (titulo ABERTO/PARCIAL, ou LIQUIDADO apos reversao de liquidacao).',jsonb_build_object('id',OLD.id));
       ELSIF OLD.status = 'ESTORNADO' AND v_estorno_ativo THEN
         PERFORM erp.levantar('CT005','Titulo ESTORNADO so reabre quando o estorno for cancelado.',jsonb_build_object('id',OLD.id));
       ELSIF OLD.status = 'EFETIVADO' OR NEW.status = 'EFETIVADO' THEN
@@ -1786,6 +1945,10 @@ BEGIN
      OR (OLD.status = 'CANCELADO') <> (NEW.status = 'CANCELADO') THEN
     UPDATE erp.lancamentos_rateio SET ativo = ativo WHERE lancamento_id = NEW.id;     -- gatilho do rateio recalcula as colunas denormalizadas
   END IF;
+  IF NEW.status = 'CANCELADO' AND OLD.status <> 'CANCELADO' AND NEW.solicitacao_id IS NOT NULL THEN
+    -- unico caminho EFETIVADA -> APROVADA (tg_solicitacoes_regras so aceita a partir de gatilho aninhado, com o lancamento cancelado)
+    UPDATE erp.solicitacoes_despesa SET status = 'APROVADA' WHERE id = NEW.solicitacao_id AND status = 'EFETIVADA';
+  END IF;
   IF NEW.status = 'CANCELADO' AND OLD.status <> 'CANCELADO' AND NEW.estorno_de_id IS NOT NULL THEN
     UPDATE erp.lancamentos SET status = (CASE WHEN valor_pago = 0 THEN 'ABERTO' ELSE 'PARCIAL' END)::erp.status_lancamento
      WHERE id = NEW.estorno_de_id AND status = 'ESTORNADO';                            -- cancelar o estorno reabre o original
@@ -1798,12 +1961,17 @@ SELECT erp.anexar_padrao('erp.lancamentos', 'MUTAVEL', 'sinal,valor_assinado');
 -- ------------------------------------------------------------- rateio
 CREATE FUNCTION erp.tg_rateio_regras() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
-DECLARE p record;
+DECLARE p record; v_cc_sol bigint;
 BEGIN
-  SELECT l.empresa_id, l.data_competencia, l.plano_conta_id, l.sinal, l.status, l.estorno_de_id, l.contraparte_empresa_id
+  SELECT l.empresa_id, l.data_competencia, l.plano_conta_id, l.sinal, l.status, l.estorno_de_id, l.contraparte_empresa_id, l.solicitacao_id
     INTO p FROM erp.lancamentos l WHERE l.id = NEW.lancamento_id FOR NO KEY UPDATE;    -- (2) linha do pai antes das filhas
   IF NOT FOUND THEN RETURN NEW; END IF;                                               -- a FK rejeita
-  PERFORM erp.travar_periodo(p.empresa_id, false);
+  PERFORM erp.travar_periodo(p.empresa_id);
+  -- rateio de ESTORNO so nasce do espelho (AFTER INSERT do estorno / propagacao): escrita direta (gatilho em nivel 1) e proibida
+  IF p.estorno_de_id IS NOT NULL AND pg_trigger_depth() <= 1 THEN
+    PERFORM erp.levantar('CT003','O rateio de um estorno e espelhado do original: insercao/alteracao direta e proibida.',
+                         jsonb_build_object('lancamento_id',NEW.lancamento_id));
+  END IF;
   IF erp.periodo_fechado(p.empresa_id, p.data_competencia) THEN
     PERFORM erp.levantar('CT001','Periodo fechado: o rateio nao pode ser alterado.',
       jsonb_build_object('lancamento_id',NEW.lancamento_id,'data_competencia',p.data_competencia));
@@ -1815,6 +1983,13 @@ BEGIN
     END IF;
     IF NOT NEW.ativo THEN PERFORM erp.levantar('CT005','Linha de rateio nasce ativa.',jsonb_build_object('lancamento_id',NEW.lancamento_id)); END IF;
     NEW.inativado_em := NULL; NEW.inativado_por := NULL;
+    IF p.solicitacao_id IS NOT NULL THEN       -- lancamento de solicitacao: o CC e o da solicitacao aprovada (imutavel)
+      SELECT centro_custo_id INTO v_cc_sol FROM erp.solicitacoes_despesa WHERE id = p.solicitacao_id;
+      IF NEW.centro_custo_id IS DISTINCT FROM v_cc_sol THEN
+        PERFORM erp.levantar('CT003','Lancamento de solicitacao: o centro de custo do rateio deve ser o da solicitacao aprovada.',
+                             jsonb_build_object('lancamento_id',NEW.lancamento_id,'centro_custo_solicitacao',v_cc_sol));
+      END IF;
+    END IF;
     PERFORM erp.validar_cc_analitico(NEW.centro_custo_id, p.empresa_id, p.estorno_de_id IS NULL);
     PERFORM erp.validar_unidade(NEW.unidade_id, p.empresa_id, NEW.centro_custo_id, p.estorno_de_id IS NULL);
   ELSE
@@ -1847,7 +2022,7 @@ CREATE FUNCTION erp.verificar_rateio(p_lancamento_id bigint) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE l record; n int; soma numeric; fixo numeric; soma_pct numeric; n_pct int;
 BEGIN
-  SELECT valor_total, status INTO l FROM erp.lancamentos WHERE id = p_lancamento_id;
+  SELECT valor_total, status, estorno_de_id INTO l FROM erp.lancamentos WHERE id = p_lancamento_id;
   IF NOT FOUND OR l.status = 'CANCELADO' THEN RETURN; END IF;
   SELECT count(*), coalesce(sum(valor),0), coalesce(sum(valor) FILTER (WHERE tipo_rateio = 'VALOR'),0),
          coalesce(sum(percentual) FILTER (WHERE tipo_rateio = 'PERCENTUAL'),0), count(*) FILTER (WHERE tipo_rateio = 'PERCENTUAL')
@@ -1868,6 +2043,16 @@ BEGIN
                   AND abs(r.valor - round((l.valor_total - fixo) * r.percentual / 100, 2)) > 0.01) THEN
       PERFORM erp.levantar('CT002','Valor de linha PERCENTUAL diverge de (total - linhas fixas) x percentual (tolerancia 0,01).',jsonb_build_object('lancamento_id',p_lancamento_id));
     END IF;
+  END IF;
+  -- estorno: o rateio ativo e IDENTICO ao do original por (centro de custo, unidade, valor)
+  IF l.estorno_de_id IS NOT NULL AND EXISTS (
+       (SELECT centro_custo_id, unidade_id, valor FROM erp.lancamentos_rateio WHERE lancamento_id = p_lancamento_id AND ativo
+        EXCEPT ALL SELECT centro_custo_id, unidade_id, valor FROM erp.lancamentos_rateio WHERE lancamento_id = l.estorno_de_id AND ativo)
+       UNION ALL
+       (SELECT centro_custo_id, unidade_id, valor FROM erp.lancamentos_rateio WHERE lancamento_id = l.estorno_de_id AND ativo
+        EXCEPT ALL SELECT centro_custo_id, unidade_id, valor FROM erp.lancamentos_rateio WHERE lancamento_id = p_lancamento_id AND ativo)) THEN
+    PERFORM erp.levantar('CT002','O rateio do estorno deve ser identico ao do original (centro de custo, unidade e valor).',
+                         jsonb_build_object('lancamento_id',p_lancamento_id,'estorno_de_id',l.estorno_de_id));
   END IF;
 END $$;
 
@@ -1901,6 +2086,7 @@ CREATE TABLE erp.lancamentos_liquidacoes (
   data_pagamento            date NOT NULL,
   valor                     erp.dinheiro_positivo NOT NULL,
   estorno_de_id             bigint REFERENCES erp.lancamentos_liquidacoes(id),
+  motivo_estorno            text,                  -- obrigatorio (>= 10 caracteres) na linha de reversao
   lote_id                   uuid,
   observacao                text,
   -- denormalizadas (gatilho; nao forjaveis)
@@ -1912,6 +2098,7 @@ CREATE TABLE erp.lancamentos_liquidacoes (
   criado_em                 timestamptz NOT NULL DEFAULT now(),
   criado_por                bigint NOT NULL DEFAULT erp.contexto_usuario_id() REFERENCES erp.usuarios(id),
   CONSTRAINT uq_liq_estorno UNIQUE (estorno_de_id),
+  CONSTRAINT ck_liq_motivo_estorno CHECK ((estorno_de_id IS NULL AND motivo_estorno IS NULL) OR (estorno_de_id IS NOT NULL AND erp.motivo_valido(motivo_estorno))),
   CONSTRAINT ck_liq_forma CHECK ((forma = 'BANCARIA'   AND conta_bancaria_id IS NOT NULL AND lancamento_abatimento_id IS NULL)
                               OR (forma = 'ABATIMENTO' AND conta_bancaria_id IS NULL AND lancamento_abatimento_id IS NOT NULL))
 );
@@ -1932,7 +2119,7 @@ DECLARE v_emp bigint; p record; c record; d record; o record; v_liquido numeric;
 BEGIN
   SELECT empresa_id INTO v_emp FROM erp.lancamentos WHERE id = NEW.lancamento_id;
   IF NOT FOUND THEN RETURN NEW; END IF;                                           -- a FK rejeita
-  PERFORM erp.travar_periodo(v_emp, false);                                       -- (1) advisory
+  PERFORM erp.travar_periodo(v_emp);                                              -- (1) advisory
   SELECT empresa_id, plano_conta_id, tipo, status, movimenta_caixa, valor_total, contraparte_empresa_id
     INTO p FROM erp.lancamentos WHERE id = NEW.lancamento_id FOR UPDATE;          -- (2) linha do pai
   NEW.empresa_id := p.empresa_id; NEW.plano_conta_id := p.plano_conta_id; NEW.contraparte_empresa_id := p.contraparte_empresa_id;
@@ -1946,7 +2133,15 @@ BEGIN
     PERFORM erp.levantar('CT001','Periodo fechado: a data de pagamento cai em mes ja fechado.',
       jsonb_build_object('empresa_id',p.empresa_id,'data_pagamento',NEW.data_pagamento));
   END IF;
-  IF NOT p.movimenta_caixa OR p.status IN ('CANCELADO','EFETIVADO','ESTORNADO') THEN
+  IF NEW.estorno_de_id IS NULL THEN NEW.motivo_estorno := NULL;
+  ELSIF NOT erp.motivo_valido(NEW.motivo_estorno) THEN
+    PERFORM erp.levantar('CT005','Reversao de liquidacao exige justificativa (motivo_estorno) de pelo menos 10 caracteres.',jsonb_build_object('estorno_de_id',NEW.estorno_de_id));
+  END IF;
+  -- titulo com estorno ativo nao recebe NOVAS liquidacoes (as reversoes continuam permitidas, mesmo ESTORNADO)
+  IF NEW.estorno_de_id IS NULL AND EXISTS (SELECT 1 FROM erp.lancamentos e WHERE e.estorno_de_id = NEW.lancamento_id AND e.status <> 'CANCELADO') THEN
+    PERFORM erp.levantar('CT005','Titulo com estorno ativo nao aceita novas liquidacoes (apenas reversoes).',jsonb_build_object('lancamento_id',NEW.lancamento_id));
+  END IF;
+  IF NOT p.movimenta_caixa OR p.status IN ('CANCELADO','EFETIVADO') OR (p.status = 'ESTORNADO' AND NEW.estorno_de_id IS NULL) THEN
     PERFORM erp.levantar('CT005', format('Lancamento %s nao aceita liquidacao.', p.status),
       jsonb_build_object('lancamento_id',NEW.lancamento_id,'status',p.status,'movimenta_caixa',p.movimenta_caixa));
   END IF;
@@ -1969,7 +2164,7 @@ BEGIN
     IF NOT c.ativo AND NEW.estorno_de_id IS NULL THEN
       PERFORM erp.levantar('CT007','Conta bancaria inativa.',jsonb_build_object('conta_bancaria_id',NEW.conta_bancaria_id));
     END IF;
-  ELSE
+  ELSIF NEW.estorno_de_id IS NULL THEN        -- a reversao do abatimento nao revalida status/valor do desconto (apenas espelha o original)
     SELECT empresa_id, origem, status, tipo, valor_total, lancamento_relacionado_id INTO d FROM erp.lancamentos WHERE id = NEW.lancamento_abatimento_id;
     IF NOT FOUND OR d.origem <> 'DESCONTO' OR d.status <> 'EFETIVADO' OR d.empresa_id <> p.empresa_id OR d.tipo = p.tipo
        OR d.valor_total <> NEW.valor OR d.lancamento_relacionado_id IS DISTINCT FROM NEW.lancamento_id THEN
@@ -1991,13 +2186,16 @@ CREATE TRIGGER b10_regras BEFORE INSERT ON erp.lancamentos_liquidacoes FOR EACH 
 
 CREATE FUNCTION erp.tg_liquidacoes_pos() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
-DECLARE d record; v_total numeric;
+DECLARE d record; v_total numeric; v_estorno boolean;
 BEGIN
   SELECT pago, ultima INTO d FROM erp.pagamento_derivado(NEW.lancamento_id);
   SELECT valor_total INTO v_total FROM erp.lancamentos WHERE id = NEW.lancamento_id;
+  v_estorno := EXISTS (SELECT 1 FROM erp.lancamentos e WHERE e.estorno_de_id = NEW.lancamento_id AND e.status <> 'CANCELADO');
+  -- estorno ativo: pago < total => ESTORNADO (mesmo com pago = 0); pago = total => LIQUIDADO. Sem estorno ativo: derivado dos pagamentos.
   UPDATE erp.lancamentos
      SET valor_pago = d.pago,
-         status = (CASE WHEN d.pago = 0 THEN 'ABERTO' WHEN d.pago < v_total THEN 'PARCIAL' ELSE 'LIQUIDADO' END)::erp.status_lancamento,
+         status = (CASE WHEN v_estorno AND d.pago < v_total THEN 'ESTORNADO' WHEN d.pago = 0 THEN 'ABERTO'
+                        WHEN d.pago < v_total THEN 'PARCIAL' ELSE 'LIQUIDADO' END)::erp.status_lancamento,
          data_pagamento = CASE WHEN d.pago = v_total THEN d.ultima ELSE NULL END
    WHERE id = NEW.lancamento_id;
   RETURN NULL;
@@ -2015,9 +2213,11 @@ CREATE TABLE erp.transferencias (
   valor              erp.dinheiro_positivo NOT NULL,
   descricao          varchar(255) NOT NULL,
   estorno_de_id      bigint REFERENCES erp.transferencias(id),
+  motivo_estorno     text,                 -- obrigatorio (>= 10 caracteres) na linha de reversao
   criado_em          timestamptz NOT NULL DEFAULT now(),
   criado_por         bigint NOT NULL DEFAULT erp.contexto_usuario_id() REFERENCES erp.usuarios(id),
   CONSTRAINT uq_transf_estorno UNIQUE (estorno_de_id),
+  CONSTRAINT ck_transf_motivo_estorno CHECK ((estorno_de_id IS NULL AND motivo_estorno IS NULL) OR (estorno_de_id IS NOT NULL AND erp.motivo_valido(motivo_estorno))),
   CONSTRAINT ck_transf_contas CHECK (conta_origem_id <> conta_destino_id)
 );
 COMMENT ON TABLE erp.transferencias IS 'Transferencia entre contas da MESMA empresa (sem efeito na DRE). INSERT-ONLY; reversao = nova linha com estorno_de_id (mesmas contas/valor; o efeito nas contas e invertido).';
@@ -2027,7 +2227,11 @@ LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE co record; cd record; o record;
 BEGIN
   PERFORM erp.validar_empresa(NEW.empresa_id, 'transferencia');
-  PERFORM erp.travar_periodo(NEW.empresa_id, false);
+  PERFORM erp.travar_periodo(NEW.empresa_id);
+  IF NEW.estorno_de_id IS NULL THEN NEW.motivo_estorno := NULL;
+  ELSIF NOT erp.motivo_valido(NEW.motivo_estorno) THEN
+    PERFORM erp.levantar('CT005','Reversao de transferencia exige justificativa (motivo_estorno) de pelo menos 10 caracteres.',jsonb_build_object('estorno_de_id',NEW.estorno_de_id));
+  END IF;
   IF erp.periodo_fechado(NEW.empresa_id, NEW.data_transferencia) THEN
     PERFORM erp.levantar('CT001','Periodo fechado: a data da transferencia cai em mes ja fechado.',
       jsonb_build_object('empresa_id',NEW.empresa_id,'data_transferencia',NEW.data_transferencia));
@@ -2117,7 +2321,7 @@ BEGIN
     PERFORM erp.levantar('CT005','A competencia deve ser o primeiro dia do mes.', jsonb_build_object('competencia', p_competencia));
   END IF;
   PERFORM erp.validar_empresa(p_empresa_id, 'fechamento');
-  PERFORM erp.travar_periodo(p_empresa_id, true);           -- espera escritores em andamento; novos escritores veem o periodo fechado
+  PERFORM erp.travar_periodo_exclusivo(p_empresa_id);       -- espera escritores em andamento; novos escritores veem o periodo fechado
 
   SELECT coalesce(sum(s.valor) FILTER (WHERE t.natureza = 'RECEITA'), 0), coalesce(-sum(s.valor) FILTER (WHERE t.natureza = 'DESPESA'), 0)
     INTO v_rec, v_desp
@@ -2138,7 +2342,7 @@ BEGIN
     FROM erp.apurar_saldos_caixa(p_empresa_id, p_competencia) c;
   GET DIAGNOSTICS v_n_caixa = ROW_COUNT;
 
-  PERFORM audit.registrar_evento('FECHAMENTO', 'fechamentos_mensais', v_id::text,
+  PERFORM audit._registrar_evento('FECHAMENTO', 'fechamentos_mensais', v_id::text,
     jsonb_build_object('empresa_id', p_empresa_id, 'competencia', p_competencia, 'total_receitas', v_rec, 'total_despesas', v_desp,
                        'linhas_competencia', v_n_comp, 'linhas_caixa', v_n_caixa));
   RETURN v_id;
@@ -2286,6 +2490,8 @@ LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE t record; l record; tr record; v_perna numeric;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
+    -- trava a linha da transacao ANTES de qualquer validacao/recalculo de status: serializa desfazer x conciliar na mesma transacao
+    PERFORM 1 FROM erp.extratos_transacoes WHERE id = OLD.extrato_transacao_id FOR UPDATE;
     IF NEW.extrato_transacao_id <> OLD.extrato_transacao_id OR NEW.conta_bancaria_id <> OLD.conta_bancaria_id
        OR NEW.liquidacao_id IS DISTINCT FROM OLD.liquidacao_id OR NEW.transferencia_id IS DISTINCT FROM OLD.transferencia_id OR NEW.valor <> OLD.valor THEN
       PERFORM erp.levantar('CT003','Conciliacao e imutavel; desfaca e refaca.', jsonb_build_object('id', OLD.id));
@@ -2302,7 +2508,7 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  SELECT conta_bancaria_id, status, valor INTO t FROM erp.extratos_transacoes WHERE id = NEW.extrato_transacao_id FOR UPDATE;
+  SELECT conta_bancaria_id, status, valor INTO t FROM erp.extratos_transacoes WHERE id = NEW.extrato_transacao_id FOR UPDATE;   -- lock ANTES das validacoes
   IF NOT FOUND THEN RETURN NEW; END IF;                                  -- a FK rejeita
   NEW.conta_bancaria_id := t.conta_bancaria_id;
   NEW.ativo := true; NEW.desfeita_em := NULL; NEW.desfeita_por := NULL; NEW.desfeita_motivo := NULL;
@@ -2341,6 +2547,7 @@ CREATE FUNCTION erp.tg_conciliacoes_pos() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 DECLARE v erp.status_transacao_extrato;
 BEGIN
+  PERFORM 1 FROM erp.extratos_transacoes WHERE id = NEW.extrato_transacao_id FOR UPDATE;   -- ja travada acima; garante o lock antes do recalculo
   v := erp.status_derivado_transacao(NEW.extrato_transacao_id);
   UPDATE erp.extratos_transacoes SET status = v WHERE id = NEW.extrato_transacao_id AND status <> 'IGNORADO' AND status <> v;
   RETURN NULL;
@@ -2414,6 +2621,11 @@ BEGIN
     NEW.cancelado_em := NULL; NEW.cancelado_por := NULL; NEW.motivo_cancelamento := NULL;
     v_recalcula := NEW.status = 'PENDENTE'; v_transicao := false;
   ELSE
+    IF OLD.status = 'EFETIVADA' AND NEW.status = 'APROVADA' AND pg_trigger_depth() > 1 AND NOT EXISTS
+         (SELECT 1 FROM erp.lancamentos l WHERE l.solicitacao_id = OLD.id AND l.status <> 'CANCELADO') THEN
+      -- reabertura: unico caminho EFETIVADA -> APROVADA, disparado pelo cancelamento do lancamento (gatilho aninhado); nada mais muda
+      RETURN NEW;
+    END IF;
     IF OLD.status IN ('REJEITADA','CANCELADA','EFETIVADA') THEN
       PERFORM erp.levantar('CT003', format('Solicitacao %s e final.', OLD.status), jsonb_build_object('id', OLD.id));
     END IF;
@@ -2446,7 +2658,7 @@ BEGIN
 
   IF v_recalcula THEN
     -- serializa analises concorrentes sobre o mesmo (empresa, conta, CC) ANTES de ler realizado/comprometido
-    PERFORM pg_advisory_xact_lock(hashtextextended('orc:' || NEW.empresa_id || ':' || NEW.plano_conta_id || ':' || NEW.centro_custo_id, 0));
+    PERFORM erp.travar_orcamento(NEW.empresa_id, NEW.plano_conta_id, NEW.centro_custo_id);
     SELECT * INTO a FROM erp.analisar_orcamento(NEW.empresa_id, NEW.plano_conta_id, NEW.centro_custo_id, NEW.competencia_prevista, NEW.valor, NEW.id);
     NEW.orcado := a.orcado; NEW.realizado := a.realizado; NEW.comprometido := a.comprometido; NEW.saldo_disponivel := a.saldo_disponivel;
     NEW.excede_orcamento := a.excede; NEW.modo_controle := a.modo; NEW.versao_orcamento_id := a.versao_id;
@@ -2541,17 +2753,16 @@ CREATE INDEX ix_rateio_dre ON erp.lancamentos_rateio (empresa_id, competencia)
 CREATE INDEX ix_rateio_cc ON erp.lancamentos_rateio (centro_custo_id, competencia) INCLUDE (plano_conta_id, valor_assinado) WHERE vigente;
 -- todas as linhas de um lancamento (ativas e inativas): verificacao diferida, propagacao pai->filhas, espelho de estorno (FK lancamento_id).
 CREATE INDEX ix_rateio_lancamento ON erp.lancamentos_rateio (lancamento_id);
--- analise por unidade de negocio / filial (FK unidade_id).
-CREATE INDEX ix_rateio_unidade ON erp.lancamentos_rateio (unidade_id, competencia) WHERE vigente;
--- DRE de uma conta (FK plano_conta_id); tambem usado por conta_tem_movimento.
-CREATE INDEX ix_rateio_conta ON erp.lancamentos_rateio (plano_conta_id, competencia) WHERE vigente;
-CREATE INDEX ix_rateio_contraparte ON erp.lancamentos_rateio (contraparte_empresa_id) WHERE contraparte_empresa_id IS NOT NULL;  -- eliminacao intercompany (FK)
+-- NAO ha indices de rateio por unidade_id, plano_conta_id nem contraparte_empresa_id (medidos com 0 scans no perf): a DRE por conta/unidade e
+-- a eliminacao intercompany leem ix_rateio_dre (index-only, empresa+competencia, INCLUDE dessas colunas) e os snapshots ix_fsc_dre. Os
+-- registros referenciados (plano_contas, empresas_unidades) nunca sao excluidos nem mudam de chave, entao a verificacao de FK nunca varre
+-- essas colunas (excecao documentada em t12 e docs/modelo-dados.md). Reintroduzir um indice somente com a consulta que o usa.
 -- facts: manter o mapa de visibilidade fresco para index-only scans e autovacuum proativo em tabelas append-heavy
 ALTER TABLE erp.lancamentos_rateio SET (autovacuum_vacuum_scale_factor = 0.02, autovacuum_vacuum_insert_scale_factor = 0.02);
 
 -- ============================================================ lancamentos
 -- aging / contas a pagar e receber: so titulos em aberto (parcial), por vencimento.
-CREATE INDEX ix_lanc_aging ON erp.lancamentos (empresa_id, tipo, data_vencimento) WHERE status IN ('ABERTO','PARCIAL');
+CREATE INDEX ix_lanc_aging ON erp.lancamentos (empresa_id, tipo, data_vencimento) INCLUDE (valor_total, valor_pago, movimenta_caixa) WHERE status IN ('ABERTO','PARCIAL');
 -- listagem por competencia / trava de periodo (FK empresa_id).
 CREATE INDEX ix_lanc_competencia ON erp.lancamentos (empresa_id, data_competencia);
 CREATE INDEX ix_lanc_parceiro ON erp.lancamentos (parceiro_id) WHERE parceiro_id IS NOT NULL;                           -- extrato por cliente/fornecedor (FK)
@@ -2563,7 +2774,7 @@ CREATE INDEX ix_lanc_contraparte ON erp.lancamentos (contraparte_empresa_id) WHE
 ALTER TABLE erp.lancamentos SET (autovacuum_vacuum_scale_factor = 0.02, autovacuum_vacuum_insert_scale_factor = 0.02);
 
 -- ============================================================ liquidacoes e transferencias (DFC)
-CREATE INDEX ix_liq_conta_data ON erp.lancamentos_liquidacoes (conta_bancaria_id, data_pagamento) WHERE conta_bancaria_id IS NOT NULL;  -- extrato/saldo por conta (FK)
+CREATE INDEX ix_liq_conta_data ON erp.lancamentos_liquidacoes (conta_bancaria_id, data_pagamento) INCLUDE (valor_assinado) WHERE conta_bancaria_id IS NOT NULL;  -- extrato/saldo por conta (FK)
 CREATE INDEX ix_liq_lancamento ON erp.lancamentos_liquidacoes (lancamento_id);                                                          -- liquidacoes de um titulo (FK; pagamento_derivado)
 -- DFC por competencia de caixa: somente liquidacoes BANCARIAS, index-only.
 CREATE INDEX ix_liq_dfc ON erp.lancamentos_liquidacoes (empresa_id, competencia)
@@ -2600,57 +2811,79 @@ CREATE INDEX ix_fsc_dre ON erp.fechamentos_saldos_competencia (empresa_id, compe
 -- ## 0013_permissoes.sql   [executa como: erp_owner (SET ROLE erp_owner)]
 -- ############################################################################################################
 -- 0013_permissoes.sql  --  erp_owner  --  matriz de privilegios (ultima migracao do conjunto atual).
--- erp_app    : SELECT/INSERT/UPDATE nas tabelas erp, SEM DELETE (excecoes: usuarios_unidades_acesso, usuarios_centros_custo_acesso,
---              sessoes_refresh); tabelas INSERT-ONLY (liquidacoes, transferencias, extratos_importacoes) sem UPDATE;
---              fechamentos_* e plano_contas_tipos somente SELECT; audit somente SELECT (escrita so por funcoes SECURITY DEFINER).
--- erp_leitura: SELECT em erp (sem sessoes_refresh e sem usuarios.senha_hash); nenhum acesso a audit.
--- Governanca: PUBLIC nao tem acesso a nada (REVOKE em 0000/0001). Tabelas novas herdam SELECT por ALTER DEFAULT PRIVILEGES;
--- INSERT/UPDATE/DELETE de tabelas novas devem ser concedidos explicitamente na migracao que as cria.
+-- Pools/roles de grupo (todos NOLOGIN; os logins sao membros, criados fora das migracoes):
+--   erp_app    : API de negocio. SELECT em erp; INSERT por COLUNA (sem a coluna identidade "id": OVERRIDING SYSTEM VALUE impossivel);
+--                UPDATE de tabela inteira nas tabelas mutaveis; SEM DELETE; tabelas INSERT-ONLY sem UPDATE; fechamentos_* e
+--                plano_contas_tipos somente SELECT. usuarios: NENHUM INSERT e UPDATE apenas de nome, tentativas_login_falhas,
+--                bloqueado_ate, ultimo_login_em, metadata (perfil/ativo/senha_hash/email NAO sao graváveis por erp_app).
+--                usuarios_*_acesso: somente SELECT. sessoes_refresh: INSERT + UPDATE de revogado_em/motivo_revogacao/substituido_por.
+--   erp_admin  : pool SEPARADO (admin e autenticacao): INSERT/UPDATE por coluna em usuarios (perfil, ativo, motivo_inativacao,
+--                senha_hash, email, centro_custo_id, ...) e INSERT/DELETE em usuarios_*_acesso; SELECT em erp.
+--   erp_job    : jobs: EXECUTE de audit.selar/verificar_selos/garantir_particoes/particao_default_com_linhas; unico com DELETE em sessoes_refresh.
+--   erp_leitura: SELECT explicito por tabela (sem sessoes_refresh e sem usuarios.senha_hash); nenhum acesso a audit.
+-- Governanca: PUBLIC nao tem acesso a nada (REVOKE em 0000/0001). Tabelas novas herdam SELECT de erp_app/erp_admin por ALTER DEFAULT
+-- PRIVILEGES (erp_leitura NAO: concede-se por tabela); INSERT/UPDATE/DELETE de tabelas novas devem ser concedidos na migracao que as cria.
+-- Sem USAGE em sequences: colunas identidade nao exigem; audit_logs_id_seq e usada apenas por funcoes SECURITY DEFINER.
 
 DO $$
 DECLARE
   r record;
+  v_cols text;
   v_insert_only text[] := ARRAY['lancamentos_liquidacoes','transferencias','extratos_importacoes'];
   v_somente_leitura_app text[] := ARRAY['plano_contas_tipos','fechamentos_mensais','fechamentos_saldos_competencia','fechamentos_saldos_caixa'];
   v_link text[] := ARRAY['usuarios_unidades_acesso','usuarios_centros_custo_acesso'];
 BEGIN
-  FOR r IN SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'erp'::regnamespace AND c.relkind IN ('r','p') LOOP
+  FOR r IN SELECT c.oid, c.relname FROM pg_class c WHERE c.relnamespace = 'erp'::regnamespace AND c.relkind IN ('r','p') LOOP
+    -- colunas insertaveis: todas exceto identidade (id GENERATED ALWAYS) e colunas geradas
+    SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum) INTO v_cols FROM pg_attribute a
+     WHERE a.attrelid = r.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attidentity = '' AND a.attgenerated = '';
+
+    EXECUTE format('GRANT SELECT ON erp.%I TO erp_app, erp_admin', r.relname);
     IF r.relname = ANY (v_somente_leitura_app) THEN
-      EXECUTE format('GRANT SELECT ON erp.%I TO erp_app', r.relname);
-    ELSIF r.relname = ANY (v_insert_only) THEN
-      EXECUTE format('GRANT SELECT, INSERT ON erp.%I TO erp_app', r.relname);
+      NULL;                                                                               -- somente SELECT
+    ELSIF r.relname = 'usuarios' THEN
+      EXECUTE 'GRANT UPDATE (nome, tentativas_login_falhas, bloqueado_ate, ultimo_login_em, metadata) ON erp.usuarios TO erp_app';
+      EXECUTE 'GRANT INSERT (nome, email, senha_hash, perfil, centro_custo_id, ativo, metadata) ON erp.usuarios TO erp_admin';
+      EXECUTE 'GRANT UPDATE (perfil, ativo, motivo_inativacao, senha_hash, email, centro_custo_id) ON erp.usuarios TO erp_admin';
     ELSIF r.relname = ANY (v_link) THEN
-      EXECUTE format('GRANT SELECT, INSERT, DELETE ON erp.%I TO erp_app', r.relname);
+      EXECUTE format('GRANT INSERT (%s) ON erp.%I TO erp_admin', v_cols, r.relname);
+      EXECUTE format('GRANT DELETE ON erp.%I TO erp_admin', r.relname);
     ELSIF r.relname = 'sessoes_refresh' THEN
-      EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON erp.%I TO erp_app', r.relname);
+      EXECUTE 'GRANT INSERT (' || v_cols || ') ON erp.sessoes_refresh TO erp_app';
+      EXECUTE 'GRANT UPDATE (revogado_em, motivo_revogacao, substituido_por) ON erp.sessoes_refresh TO erp_app, erp_admin';
+      EXECUTE 'GRANT SELECT, DELETE ON erp.sessoes_refresh TO erp_job';
+    ELSIF r.relname = ANY (v_insert_only) THEN
+      EXECUTE format('GRANT INSERT (%s) ON erp.%I TO erp_app', v_cols, r.relname);
     ELSE
-      EXECUTE format('GRANT SELECT, INSERT, UPDATE ON erp.%I TO erp_app', r.relname);
+      EXECUTE format('GRANT INSERT (%s) ON erp.%I TO erp_app', v_cols, r.relname);
+      EXECUTE format('GRANT UPDATE ON erp.%I TO erp_app', r.relname);
     END IF;
     IF r.relname <> 'sessoes_refresh' AND r.relname <> 'usuarios' THEN
-      EXECUTE format('GRANT SELECT ON erp.%I TO erp_leitura', r.relname);
+      EXECUTE format('GRANT SELECT ON erp.%I TO erp_leitura', r.relname);   -- explicito por tabela (nao ha default privilege para erp_leitura)
     END IF;
   END LOOP;
 END $$;
--- erp_leitura nunca le o hash de senha
+-- (erp_admin le sessoes_refresh: revogar sessoes de usuario inativado.) erp_leitura nunca le o hash de senha:
 GRANT SELECT (id, nome, email, perfil, centro_custo_id, ativo, motivo_inativacao, inativado_em, inativado_por,
               tentativas_login_falhas, bloqueado_ate, ultimo_login_em, senha_alterada_em, metadata,
               criado_em, criado_por, atualizado_em, atualizado_por, versao) ON erp.usuarios TO erp_leitura;
 
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA erp TO erp_app;
-ALTER DEFAULT PRIVILEGES FOR ROLE erp_owner IN SCHEMA erp GRANT SELECT ON TABLES TO erp_app, erp_leitura;
-ALTER DEFAULT PRIVILEGES FOR ROLE erp_owner IN SCHEMA erp GRANT USAGE ON SEQUENCES TO erp_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE erp_owner IN SCHEMA erp GRANT SELECT ON TABLES TO erp_app, erp_admin;
 
 -- audit: leitura para a API (tela de trilha); escrita somente por funcoes SECURITY DEFINER
 GRANT SELECT ON audit.audit_logs, audit.selos TO erp_app;
-GRANT EXECUTE ON FUNCTION audit.registrar_evento(text,text,text,jsonb), audit.selar(), audit.verificar_selos(),
-                          audit.garantir_particoes(int), audit.particao_default_com_linhas() TO erp_app;
+GRANT EXECUTE ON FUNCTION audit.registrar_evento(text,text,text,jsonb) TO erp_app, erp_admin, erp_job;     -- lista de eventos permitidos
+-- manutencao (selos, particoes): SOMENTE erp_job. audit._registrar_evento: somente o dono (sem GRANT).
+GRANT EXECUTE ON FUNCTION audit.selar(), audit.verificar_selos(), audit.garantir_particoes(int), audit.particao_default_com_linhas() TO erp_job;
 
--- funcoes: helper de migracao nao e para a aplicacao; fechar_mes so erp_app (nao erp_leitura)
-REVOKE EXECUTE ON FUNCTION erp.anexar_padrao(regclass,text,text,text,text,boolean) FROM erp_app;
+-- funcoes: helper de migracao nao e para a aplicacao; fechar_mes so erp_app (nao erp_leitura); lock exclusivo so o dono
+REVOKE EXECUTE ON FUNCTION erp.anexar_padrao(regclass,text,text,text,text,boolean) FROM erp_app, erp_admin, erp_job;
+REVOKE EXECUTE ON FUNCTION erp.travar_periodo_exclusivo(bigint) FROM erp_app, erp_admin, erp_job;
+REVOKE EXECUTE ON FUNCTION erp.fechar_mes(bigint,date,text) FROM erp_admin, erp_job;
 DO $$
 DECLARE f text;
 BEGIN
-  FOREACH f IN ARRAY ARRAY['erp.empresa_da_unidade(bigint)','erp.periodo_fechado(bigint,date)','erp.analisar_orcamento(bigint,bigint,bigint,date,numeric,bigint)'] LOOP
+  FOREACH f IN ARRAY ARRAY['erp.empresa_da_unidade(bigint)','erp.periodo_fechado(bigint,date)','erp.hoje()','erp.analisar_orcamento(bigint,bigint,bigint,date,numeric,bigint)'] LOOP
     IF to_regprocedure(f) IS NOT NULL THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO erp_leitura', f); END IF;
   END LOOP;
 END $$;

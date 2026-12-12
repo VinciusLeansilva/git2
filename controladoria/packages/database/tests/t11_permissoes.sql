@@ -26,9 +26,9 @@ SELECT ok(NOT has_table_privilege('erp_leitura','erp.sessoes_refresh','SELECT'),
 SELECT is_empty($$SELECT c.relname FROM pg_class c WHERE c.relnamespace='erp'::regnamespace AND c.relkind='r' AND (has_table_privilege('erp_leitura', c.oid, 'INSERT') OR has_table_privilege('erp_leitura', c.oid, 'UPDATE') OR has_table_privilege('erp_leitura', c.oid, 'DELETE'))$$, 'erp_leitura so le');
 SELECT ok(has_function_privilege('erp_app','erp.fechar_mes(bigint,date,text)','EXECUTE') AND NOT has_function_privilege('erp_leitura','erp.fechar_mes(bigint,date,text)','EXECUTE') AND NOT has_function_privilege('public','erp.fechar_mes(bigint,date,text)','EXECUTE'), 'fechar_mes: apenas erp_app');
 SELECT ok(NOT has_function_privilege('erp_app','erp.anexar_padrao(regclass,text,text,text,text,boolean)','EXECUTE'), 'helper de migracao nao executavel pela aplicacao');
-SELECT ok(has_function_privilege('erp_app','audit.registrar_evento(text,text,text,jsonb)','EXECUTE') AND has_function_privilege('erp_app','audit.selar()','EXECUTE'), 'erp_app executa registrar_evento/selar');
+SELECT ok(has_function_privilege('erp_app','audit.registrar_evento(text,text,text,jsonb)','EXECUTE') AND NOT has_function_privilege('erp_app','audit.selar()','EXECUTE'), 'erp_app executa registrar_evento e NAO selar (somente erp_job)');
 SELECT is((SELECT array_agg(proname::text ORDER BY proname) FROM pg_proc p WHERE p.pronamespace IN ('erp'::regnamespace,'audit'::regnamespace) AND p.prosecdef),
-   ARRAY['fechar_mes','fn_registrar_alteracao','garantir_particoes','particao_default_com_linhas','registrar_evento','selar','verificar_selos']::text[], 'lista fechada de SECURITY DEFINER');
+   ARRAY['_registrar_evento','fechar_mes','fn_registrar_alteracao','garantir_particoes','particao_default_com_linhas','registrar_evento','selar','travar_orcamento','travar_periodo','travar_periodo_exclusivo','verificar_selos']::text[], 'lista fechada de SECURITY DEFINER');
 
 -- inativacao de cadastros restantes (contas bancarias, politicas) e reativacao
 SELECT throws_ok($$UPDATE erp.contas_bancarias SET ativo=false WHERE id=(SELECT id FROM fx WHERE k='BA')$$, 'CT005', NULL, 'conta bancaria: inativar exige motivo');
@@ -43,7 +43,7 @@ SELECT lives_ok($$UPDATE erp.orcamento_politicas SET ativo=false, motivo_inativa
 -- CHECK de inativacao (defesa final, independente do gatilho): contas inativas precisam de ator e motivo
 SELECT is((SELECT count(*)::int FROM pg_constraint WHERE connamespace='erp'::regnamespace AND conname IN ('ck_cb_inativacao','ck_eu_inativacao','ck_usuarios_inativacao','ck_pc_inativacao','ck_cc_inativacao','ck_parceiros_inativacao','ck_op_inativacao')), 7, 'CHECK ativo <=> (motivo, inativado_em, inativado_por) nas 7 tabelas de cadastro com ativo');
 -- regra unica de justificativa (>= 10 apos trim) nas colunas de motivo
-SELECT is((SELECT count(*)::int FROM pg_constraint WHERE connamespace='erp'::regnamespace AND contype='c' AND pg_get_constraintdef(oid) LIKE '%motivo_valido%'), 15, 'CHECKs que usam erp.motivo_valido (todos os motivos de cancelamento/inativacao/ignorar/desfazer)');
+SELECT is((SELECT count(*)::int FROM pg_constraint WHERE connamespace='erp'::regnamespace AND contype='c' AND pg_get_constraintdef(oid) LIKE '%motivo_valido%'), 18, 'CHECKs que usam erp.motivo_valido (todos os motivos de cancelamento/inativacao/ignorar/desfazer)');
 
 SELECT * FROM finish();
 ROLLBACK;

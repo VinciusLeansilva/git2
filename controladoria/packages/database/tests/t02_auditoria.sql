@@ -1,7 +1,7 @@
 -- t02: trilha de auditoria (contexto, diff antes/depois, mascara, append-only, eventos, particoes)
 BEGIN;
 \ir _ctx.sql
-SELECT plan(34);
+SELECT plan(32);
 SELECT pg_temp.ctx(1);
 
 CREATE TEMP TABLE fx(uid bigint);
@@ -48,7 +48,9 @@ SELECT throws_ok($$UPDATE erp.usuarios SET nome='X Y' WHERE id=(SELECT uid FROM 
 SELECT pg_temp.ctx(1, NULL, 'qualquer');
 SELECT throws_ok($$UPDATE erp.usuarios SET nome='X Y' WHERE id=(SELECT uid FROM fx)$$, 'CT009', NULL, 'origem invalida => CT009');
 SELECT pg_temp.ctx(1, NULL, 'job');
-SELECT lives_ok($$UPDATE erp.usuarios SET nome='Ana Job' WHERE id=(SELECT uid FROM fx)$$, 'origem job sem IP e aceita');
+SELECT throws_ok($$UPDATE erp.usuarios SET nome='Ana Job' WHERE id=(SELECT uid FROM fx)$$, 'CT009', NULL, 'origem job so para membros de erp_job (sessao erp_app => CT009)');
+SELECT pg_temp.ctx(1, NULL, 'migracao');
+SELECT throws_ok($$UPDATE erp.usuarios SET nome='Ana Job' WHERE id=(SELECT uid FROM fx)$$, 'CT009', NULL, 'origem migracao so para membros de erp_owner (sessao erp_app => CT009)');
 SELECT pg_temp.ctx(1);
 
 -- erp_app nao escreve na auditoria
@@ -66,10 +68,8 @@ SELECT throws_ok($$SELECT audit.registrar_evento('LOGIN_FALHA','usuarios','1','{
 SELECT pg_temp.ctx(1);
 
 -- particoes
-SELECT is((SELECT count(*)::int FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent WHERE p.relname='audit_logs' AND p.relnamespace='audit'::regnamespace), 6, 'particoes: mes-1..mes+3 + DEFAULT');
-SELECT is(audit.particao_default_com_linhas(), 0::bigint, 'DEFAULT sem linhas');
-SELECT lives_ok($$SELECT audit.garantir_particoes(6)$$, 'garantir_particoes idempotente/estende');
-SELECT is((SELECT count(*)::int FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent WHERE p.relname='audit_logs' AND p.relnamespace='audit'::regnamespace), 9, 'particoes estendidas ate +6');
+SELECT is((SELECT count(*)::int FROM pg_inherits i JOIN pg_class p ON p.oid=i.inhparent WHERE p.relname='audit_logs' AND p.relnamespace='audit'::regnamespace), 15, 'particoes: mes-1..mes+12 + DEFAULT');
+-- (garantir_particoes / particao_default_com_linhas: somente erp_job; ver tests/job/j01_manutencao.sql)
 SELECT is((SELECT relispartition FROM pg_class WHERE oid='audit.audit_logs_default'::regclass), true, 'particao DEFAULT');
 
 SELECT * FROM finish();

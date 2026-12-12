@@ -10,9 +10,9 @@
 ALTER DEFAULT PRIVILEGES FOR ROLE erp_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 -- Funcoes novas em erp: executaveis por erp_app (invoker precisa de EXECUTE nas funcoes chamadas por gatilhos);
 -- 0013_permissoes revoga o que for sensivel (ex.: erp.anexar_padrao). Em audit, EXECUTE e concedido explicitamente.
-ALTER DEFAULT PRIVILEGES FOR ROLE erp_owner IN SCHEMA erp GRANT EXECUTE ON FUNCTIONS TO erp_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE erp_owner IN SCHEMA erp GRANT EXECUTE ON FUNCTIONS TO erp_app, erp_admin, erp_job;
 REVOKE ALL ON SCHEMA erp, audit FROM PUBLIC;
-GRANT USAGE ON SCHEMA erp, audit TO erp_app;
+GRANT USAGE ON SCHEMA erp, audit TO erp_app, erp_admin, erp_job;
 GRANT USAGE ON SCHEMA erp TO erp_leitura;      -- erp_leitura NAO enxerga o schema audit (IP/dados pessoais)
 
 -- ---------------------------------------------------------------- ENUMs
@@ -38,6 +38,12 @@ CREATE TYPE erp.natureza_conta        AS ENUM ('RECEITA','DESPESA');
 CREATE TYPE erp.comportamento_custo   AS ENUM ('VARIAVEL','FIXO');
 
 -- ---------------------------------------------------------------- funcoes de erro e contexto
+-- Fuso de NEGOCIO: toda regra baseada em "hoje" usa America/Sao_Paulo (nao o fuso da sessao nem current_date do servidor).
+CREATE FUNCTION erp.hoje() RETURNS date
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS
+$$ SELECT (now() AT TIME ZONE 'America/Sao_Paulo')::date $$;
+COMMENT ON FUNCTION erp.hoje() IS 'Data corrente no fuso de negocio (America/Sao_Paulo). Usar no lugar de current_date em regras de periodo.';
+
 CREATE FUNCTION erp.levantar(p_codigo text, p_mensagem text, p_detalhe jsonb DEFAULT '{}'::jsonb) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog, ext, pg_temp AS $$
 BEGIN
