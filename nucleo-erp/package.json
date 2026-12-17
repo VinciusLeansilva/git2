@@ -1,0 +1,15 @@
+{
+  "name": "nucleo-erp",
+  "private": true,
+  "scripts": {
+    "build:fonts": "node -e \"const fs=require('fs');for(const f of ['inter-latin-wght-normal.woff2','inter-latin-ext-wght-normal.woff2'])fs.copyFileSync('node_modules/@fontsource-variable/inter/files/'+f,'public/assets/fonts/'+f)\"",
+    "build:css": "tailwindcss -c tailwind.config.js -i resources/css/app.css -o public/assets/css/app.css --minify",
+    "watch:css": "tailwindcss -c tailwind.config.js -i resources/css/app.css -o public/assets/css/app.css --watch",
+    "build": "npm run build:fonts && npm run build:css"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.1.1",
+    "@tailwindcss/forms": "^0.5.9",
+    "tailwindcss": "^3.4.17"
+  }
+}
