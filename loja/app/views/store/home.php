@@ -39,10 +39,10 @@ $this->layout('layouts/store', [
     <div class="text-white">
       <p class="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-white/90"><?= icon('sparkles', 'h-4 w-4') ?> <?= e(store_name()) ?></p>
       <h1 class="mt-5 max-w-xl font-display text-4xl font-extrabold leading-[1.1] text-white text-balance sm:text-5xl"><?= e(setting('store_tagline') ?: 'Tudo o que você precisa, com entrega para todo o Brasil') ?></h1>
-      <p class="mt-5 max-w-lg text-base leading-7 text-white/80 sm:text-lg">Compre com segurança, pague no Pix ou no cartão e acompanhe seu pedido em tempo real.</p>
+      <p class="mt-5 max-w-lg text-base leading-7 text-white/80 sm:text-lg"><?php $pm = \Loja\Domain\Payments::available(); $hasCard = isset($pm['card_mp']); ?>Compre com segurança, pague <?= $hasCard ? 'no Pix ou no cartão' : 'com Pix' ?> e acompanhe seu pedido em tempo real.</p>
       <div class="mt-8 flex flex-wrap gap-3">
         <a href="/produtos" class="btn btn-buy btn-lg">Ver produtos <?= icon('chevron-right', 'h-5 w-5') ?></a>
-        <?php if ($hasSale): ?><a href="/ofertas" class="btn btn-lg border border-white/30 text-white hover:bg-white/10">Ofertas da semana</a><?php endif; ?>
+        <?php if ($hasSale): ?><a href="/ofertas" class="btn btn-lg border border-white/30 text-white hover:bg-white/10">Ver ofertas</a><?php endif; ?>
       </div>
     </div>
     <?php if ($heroProducts): ?>

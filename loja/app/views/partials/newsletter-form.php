@@ -2,6 +2,7 @@
 <form action="/newsletter" method="post" class="w-full" data-newsletter>
   <?= csrf_field() ?>
   <input type="hidden" name="source" value="<?= e($source ?? 'site') ?>">
+  <div class="hidden" aria-hidden="true"><label>Não preencha<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
   <div class="flex flex-col gap-2 sm:flex-row">
     <label for="nl-<?= e($source ?? 'site') ?>" class="sr-only">Seu e-mail</label>
     <input id="nl-<?= e($source ?? 'site') ?>" type="email" name="email" required maxlength="190" autocomplete="email" placeholder="Seu melhor e-mail" class="input flex-1 <?= $dark ? 'border-white/20 bg-white text-ink' : '' ?>">

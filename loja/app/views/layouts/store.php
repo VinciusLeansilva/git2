@@ -41,9 +41,12 @@ $config = [
     'csrf' => csrf_token(),
     'pixPercent' => $pixPercent,
     'freeShippingAbove' => $freeAbove,
-    'ga4' => $marketing ? $ga4 : '',
-    'pixel' => $marketing ? $pixel : '',
+    'ga4' => $ga4,
+    'pixel' => $pixel,
+    'marketingLoaded' => $marketing,
     'consent' => $consent,
+    'installmentsMax' => (Settings::mpConfigured() && Settings::bool('mp_card_enabled')) ? Settings::int('installments_max', 12) : 0,
+    'installmentsFree' => Settings::int('installments_interest_free', 1),
     'events' => $events ?? [],
 ];
 ?><!doctype html>
@@ -203,7 +206,15 @@ $config = [
     <div>
       <p class="text-sm font-semibold uppercase tracking-wider text-white">Formas de pagamento</p>
       <div class="mt-3 flex flex-wrap gap-2 text-xs font-semibold">
-        <?php foreach (['Pix', 'Visa', 'Mastercard', 'Elo', 'Hipercard', 'Amex', 'Boleto'] as $pm): ?><span class="rounded-md bg-white/10 px-2 py-1 text-white"><?= e($pm) ?></span><?php endforeach; ?>
+        <?php
+          $avail = \Loja\Domain\Payments::available();
+          $badges = [];
+          if (isset($avail['pix']) || isset($avail['pix_mp'])) { $badges[] = 'Pix'; }
+          if (isset($avail['card_mp'])) { array_push($badges, 'Visa', 'Mastercard', 'Elo', 'Hipercard', 'Amex'); }
+          if (isset($avail['boleto_mp'])) { $badges[] = 'Boleto'; }
+          if (isset($avail['whatsapp'])) { $badges[] = 'Combinar pelo WhatsApp'; }
+        ?>
+        <?php foreach ($badges as $pm): ?><span class="rounded-md bg-white/10 px-2 py-1 text-white"><?= e($pm) ?></span><?php endforeach; ?>
       </div>
       <p class="mt-4 flex items-center gap-2 text-sm text-slate-400"><?= icon('lock', 'h-4 w-4') ?> Site seguro (HTTPS)</p>
     </div>

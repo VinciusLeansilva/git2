@@ -60,13 +60,19 @@ final class Kernel
         }
 
         $match = self::router()->match($req->method, $req->path);
-        if ($match['status'] === 404 && $req->path !== '/' && str_ends_with((string) ($req->server['REQUEST_URI'] ?? ''), '/')) {
-            return Response::redirect($req->path, 301);
+        if ($match['status'] === 404 && $req->path !== '/' && str_ends_with((string) parse_url((string) ($req->server['REQUEST_URI'] ?? ''), PHP_URL_PATH), '/')) {
+            $qs = (string) parse_url((string) ($req->server['REQUEST_URI'] ?? ''), PHP_URL_QUERY);
+            $r = Response::redirectInternal($req->path . ($qs !== '' ? '?' . $qs : ''));
+            $r->status = 301;
+            return $r;
         }
         $opts = $match['opts'] ?? [];
 
         if (empty($opts['stateless'])) {
             Session::start($req->isSecure());
+            if ($req->method === 'GET' && empty($opts['admin'])) {
+                self::captureUtm($req);
+            }
         }
 
         if ($match['status'] === 405) {
@@ -114,6 +120,27 @@ final class Kernel
             $res->noCache();
         }
         return $res;
+    }
+
+    /** Guarda a origem da visita (UTM, gclid, fbclid) por 30 dias para atribuir vendas às campanhas. */
+    private static function captureUtm(Request $req): void
+    {
+        $keys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'gclid', 'fbclid'];
+        $found = [];
+        foreach ($keys as $k) {
+            $v = $req->query($k);
+            if ($v !== '') {
+                $found[$k] = mb_substr((string) preg_replace('/[\x00-\x1F\x7F]/u', '', $v), 0, 100);
+            }
+        }
+        if (!$found) {
+            return;
+        }
+        $value = mb_substr(http_build_query($found), 0, 500);
+        $_COOKIE['loja_utm'] = $value;
+        if (PHP_SAPI !== 'cli' && !headers_sent()) {
+            setcookie('loja_utm', $value, ['expires' => time() + 30 * 86400, 'path' => '/', 'secure' => self::isHttps(), 'httponly' => true, 'samesite' => 'Lax']);
+        }
     }
 
     /** Loja aberta ao público, ou administrador logado navegando em modo de pré-visualização. */

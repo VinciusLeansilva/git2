@@ -24,7 +24,8 @@ final class Router
     /** @param array{0:class-string,1:string}|callable $handler */
     public function add(string $method, string $pattern, array|callable $handler, array $opts = []): void
     {
-        $regex = preg_replace_callback('/\{(\w+)(?::([^}]+))?\}/', static function (array $m): string {
+        // Aceita um nível de chaves dentro da regex do parâmetro, ex.: {token:[a-f0-9]{40}}.
+        $regex = preg_replace_callback('/\{(\w+)(?::((?:[^{}]|\{[^{}]*\})+))?\}/', static function (array $m): string {
             $re = $m[2] ?? '[^/]+';
             return '(?P<' . $m[1] . '>' . $re . ')';
         }, rtrim($pattern, '/') ?: '/');

@@ -24,7 +24,10 @@ $firstName = explode(' ', trim((string) $o['name']))[0];
       <div class="mx-auto grid h-16 w-16 place-items-center rounded-full bg-slate-100 text-slate-500"><?= icon('x', 'h-8 w-8') ?></div>
       <h1 class="mt-4 text-2xl font-extrabold sm:text-3xl">Pedido #<?= (int) $o['number'] ?> <?= $o['status'] === 'refunded' ? 'reembolsado' : 'cancelado' ?></h1>
       <?php if ($o['cancel_reason']): ?><p class="mt-2 text-ink-muted">Motivo: <?= e($o['cancel_reason']) ?></p><?php endif; ?>
-      <a href="/produtos" class="btn btn-primary mt-5">Voltar à loja</a>
+      <div class="mt-5 flex flex-wrap justify-center gap-3">
+        <?php if ($o['status'] === 'canceled'): ?><form action="/pedido/<?= e($o['token']) ?>/pagar" method="post"><?= csrf_field() ?><button class="btn btn-buy"><?= icon('refresh', 'h-5 w-5') ?> Comprar novamente</button></form><?php endif; ?>
+        <a href="/produtos" class="btn btn-outline">Voltar à loja</a>
+      </div>
     <?php endif; ?>
   </div>
 

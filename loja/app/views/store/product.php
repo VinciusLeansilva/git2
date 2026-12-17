@@ -2,7 +2,7 @@
 /** @var \Loja\Core\View $this @var array $p */
 $this->layout('layouts/store', [
     'title' => $p['seo_title'] ?: $p['name'],
-    'description' => $p['seo_description'] ?: ($p['short_description'] ?: \Loja\Core\Str::plain($p['description_html'], 160)),
+    'description' => $p['seo_description'] ?: ($p['short_description'] ?: \Loja\Core\Str::plain((string) $p['description_html'], 160)),
     'canonical' => abs_url('/produto/' . $p['slug']),
     'ogType' => 'product',
     'ogImage' => $p['images'] ? abs_url(img_url($p['images'][0]['file'], 1600)) : null,
@@ -23,7 +23,9 @@ $variants = array_map(static fn (array $v): array => [
     'sku' => $v['sku'],
 ], $p['variants']);
 $first = null;
-foreach ($variants as $v) { if ($v['available']) { $first = $v; break; } }
+$wanted = (int) ($selectedVariant ?? 0);
+foreach ($variants as $v) { if ($wanted && $v['id'] === $wanted && $v['available']) { $first = $v; break; } }
+if (!$first) { foreach ($variants as $v) { if ($v['available']) { $first = $v; break; } } }
 $first ??= $variants[0] ?? null;
 $soldOut = !(int) $p['in_stock'];
 $images = $p['images'];
