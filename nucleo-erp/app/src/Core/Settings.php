@@ -30,20 +30,6 @@ final class Settings
         // Orçamento empresarial
         'orcamento_politica' => 'ALERTA',
         'orcamento_tolerancia_percentual' => '0',
-        // Contas contábeis padrão (ids do plano de contas, definidos na instalação)
-        'conta_receita_vendas' => '',
-        'conta_receita_servicos' => '',
-        'conta_impostos_vendas' => '',
-        'conta_cmv' => '',
-        'conta_comissoes' => '',
-        'conta_estoque_compras' => '',
-        'conta_juros_pagos' => '',
-        'conta_juros_recebidos' => '',
-        'conta_descontos_concedidos' => '',
-        'conta_descontos_obtidos' => '',
-        'conta_taxas_cartao' => '',
-        'conta_quebra_caixa' => '',
-        'conta_depreciacao' => '',
         // Fiscal (NF-e)
         'fiscal_ambiente' => '2',
         'fiscal_serie' => '1',
@@ -139,12 +125,6 @@ final class Settings
     public static function appName(): string
     {
         return self::get('app_nome') ?: 'Núcleo ERP';
-    }
-
-    /** Id de conta contábil padrão configurada (0 se ausente). */
-    public static function conta(string $nome): int
-    {
-        return self::int('conta_' . $nome);
     }
 
     /** "#4338ca" → "67 56 202" para variáveis CSS. */

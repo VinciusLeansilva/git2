@@ -187,8 +187,8 @@ final class Estoque
             if ($r && $r['custo_total'] > 0) {
                 $empresaId = (int) DB::val('SELECT empresa_id FROM depositos WHERE id = ?', [$depositoId]);
                 $produto = (string) DB::val('SELECT nome FROM produtos WHERE id = ?', [$produtoId]);
-                $conta = Settings::conta($qtdMilli < 0 ? 'perdas_estoque' : 'sobras_estoque');
-                if ($conta > 0) {
+                $conta = PlanoContas::papelOuNull($qtdMilli < 0 ? 'perdas_estoque' : 'sobras_estoque', $empresaId);
+                if ($conta !== null) {
                     Titulos::criar([
                         'empresa_id' => $empresaId,
                         'tipo' => 'PROVISAO',

@@ -18,6 +18,7 @@ use Erp\Core\Totp;
  */
 final class Auth
 {
+    private static bool $sistema = false;
     private const MAX_FAILS = 5;
     private const LOCK_MINUTES = 15;
     private const DUMMY_HASH = '$2y$10$usesomesillystringfore7hnbRJHxXVLeakoG8K30oukPsA.ztMG';
@@ -167,7 +168,7 @@ final class Auth
      */
     public static function centrosPermitidos(): ?array
     {
-        if (self::can('controladoria.todos_centros')) {
+        if (self::sistema() || self::can('controladoria.todos_centros')) {
             return null;
         }
         $u = self::user();
@@ -315,6 +316,29 @@ final class Auth
         }
         Session::destroy();
         self::$user = false;
+    }
+
+    /**
+     * Executa como o próprio sistema (tarefas agendadas): sem usuário, sem restrição de centro de
+     * custo, e a auditoria registra "Sistema". Restaura o usuário anterior ao final.
+     */
+    public static function comoSistema(callable $fn): mixed
+    {
+        $prevUser = self::$user;
+        $prevSis = self::$sistema;
+        self::$user = null;
+        self::$sistema = true;
+        try {
+            return $fn();
+        } finally {
+            self::$user = $prevUser;
+            self::$sistema = $prevSis;
+        }
+    }
+
+    public static function sistema(): bool
+    {
+        return self::$sistema || (PHP_SAPI === 'cli' && self::user() === null);
     }
 
     /** Define o usuário corrente sem sessão (linha de comando e testes). */

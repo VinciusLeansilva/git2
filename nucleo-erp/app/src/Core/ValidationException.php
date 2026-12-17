@@ -7,7 +7,7 @@ namespace Erp\Core;
 use RuntimeException;
 
 /** Erro de regra de negócio/entrada com mensagens por campo para o usuário. */
-final class ValidationException extends RuntimeException
+class ValidationException extends RuntimeException
 {
     /** @param array<string,string> $errors */
     public function __construct(public readonly array $errors, string $message = '')

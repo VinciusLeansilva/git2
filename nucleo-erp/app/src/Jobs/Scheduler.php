@@ -66,7 +66,7 @@ final class Scheduler
                     continue;
                 }
                 try {
-                    $out = $fn();
+                    $out = \Erp\Platform\Auth::comoSistema($fn);
                     $status = 'ok' . (is_int($out) ? ' (' . $out . ')' : (is_string($out) && $out !== '' ? ' (' . $out . ')' : ''));
                 } catch (Throwable $e) {
                     $status = 'erro: ' . mb_substr($e->getMessage(), 0, 200);

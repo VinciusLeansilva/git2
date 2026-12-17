@@ -50,7 +50,7 @@ final class Audit
             'dados_novos' => $depois !== null ? self::json($depois) : null,
             'motivo' => $motivo !== null && trim($motivo) !== '' ? mb_substr(trim($motivo), 0, 500) : null,
             'usuario_id' => $user ? (int) $user['id'] : null,
-            'usuario_nome' => $user ? mb_substr((string) $user['nome'], 0, 120) : (PHP_SAPI === 'cli' ? 'Sistema (linha de comando)' : null),
+            'usuario_nome' => $user ? mb_substr((string) $user['nome'], 0, 120) : (Auth::sistema() ? 'Sistema (tarefa automática)' : (PHP_SAPI === 'cli' ? 'Sistema (linha de comando)' : null)),
             'ip' => PHP_SAPI === 'cli' ? null : (mb_substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45) ?: null),
             'user_agent' => PHP_SAPI === 'cli' ? null : (mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255) ?: null),
             'criado_em' => $now->format('Y-m-d H:i:s.u'),
