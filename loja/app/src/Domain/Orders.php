@@ -131,6 +131,10 @@ final class Orders
             );
 
             $customerId = self::upsertCustomer($d, $email);
+            if (!empty($d['accepts_marketing'])) {
+                // Opt-in explícito no checkout entra na mesma lista (com link de descadastro) da newsletter.
+                Newsletter::subscribe($email, (string) $d['name'], 'checkout', (string) ($d['ip'] ?? ''));
+            }
             $pickup = $shipping && $shipping['pickup'];
             $expires = match ($method) {
                 'card_mp', 'boleto_mp' => date('Y-m-d H:i:s', time() + 86400 * max(1, Settings::int('mp_order_expiration_days', 4))),

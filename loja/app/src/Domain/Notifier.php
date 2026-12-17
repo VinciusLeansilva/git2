@@ -40,15 +40,15 @@ final class Notifier
     }
 
     /** @param array<string,mixed> $order */
-    public static function orderCreated(array $order): void
+    public static function orderCreated(array $order, bool $notifyAdmin = true): void
     {
-        self::safe(static function () use ($order): void {
+        self::safe(static function () use ($order, $notifyAdmin): void {
             if ($order['payment_status'] === 'approved') {
                 return;
             }
             Mailer::template('order_created', self::data($order), (string) $order['email'], (string) $order['name'],
                 'Recebemos seu pedido #' . $order['number'] . ' — ' . Settings::storeName());
-            if ($admin = self::adminEmail()) {
+            if ($notifyAdmin && ($admin = self::adminEmail())) {
                 Mailer::template('admin_order', self::data($order) + ['headline' => 'Novo pedido aguardando pagamento'], $admin, null,
                     'Novo pedido #' . $order['number'] . ' (' . money((int) $order['total_cents']) . ')', 'admin_new_order');
             }
@@ -56,15 +56,15 @@ final class Notifier
     }
 
     /** @param array<string,mixed>|null $order */
-    public static function orderPaid(?array $order): void
+    public static function orderPaid(?array $order, bool $notifyAdmin = true): void
     {
         if (!$order) {
             return;
         }
-        self::safe(static function () use ($order): void {
+        self::safe(static function () use ($order, $notifyAdmin): void {
             Mailer::template('order_paid', self::data($order) + ['downloads' => Downloads::forOrder((int) $order['id'])], (string) $order['email'], (string) $order['name'],
                 'Pagamento aprovado! Pedido #' . $order['number']);
-            if ($admin = self::adminEmail()) {
+            if ($notifyAdmin && ($admin = self::adminEmail())) {
                 Mailer::template('admin_order', self::data($order) + ['headline' => 'Pedido pago — prepare o envio'], $admin, null,
                     '💰 Pedido #' . $order['number'] . ' pago (' . money((int) $order['total_cents']) . ')', 'admin_paid');
             }
