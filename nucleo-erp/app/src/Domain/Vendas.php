@@ -322,14 +322,16 @@ final class Vendas
 
             // Plano de pagamento
             $parcelas = self::montarParcelas($v, $pag['parcelas'] ?? null, $data);
+            // Crédito concedido pela própria loja (boleto, crediário, cheque) exige cliente e respeita o limite.
+            // Cartões são recebíveis da credenciadora: não há risco de crédito do cliente.
             $aPrazo = 0;
             foreach ($parcelas as $p) {
-                if (!(int) $p['forma']['liquidacao_imediata']) {
+                if (!(int) $p['forma']['liquidacao_imediata'] && !in_array($p['forma']['tipo'], ['CARTAO_CREDITO', 'CARTAO_DEBITO'], true)) {
                     $aPrazo += $p['valor'];
                 }
             }
             if ($cliente === null && $aPrazo > 0) {
-                throw ValidationException::one('cliente_id', 'Venda a prazo exige cliente identificado.');
+                throw ValidationException::one('cliente_id', 'Venda a prazo (boleto, crediário ou cheque) exige cliente identificado.');
             }
             if ($cliente && $cliente['limite_credito'] !== null && $aPrazo > 0) {
                 $limite = Dec::cents((string) $cliente['limite_credito']);

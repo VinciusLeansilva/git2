@@ -238,6 +238,7 @@ CREATE TABLE transferencias (
   estornada TINYINT(1) NOT NULL DEFAULT 0,
   conciliado_origem TINYINT(1) NOT NULL DEFAULT 0,
   conciliado_destino TINYINT(1) NOT NULL DEFAULT 0,
+  demo TINYINT(1) NOT NULL DEFAULT 0,
   criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   criado_por INT UNSIGNED NULL,
   KEY idx_transf_data (empresa_id, data),

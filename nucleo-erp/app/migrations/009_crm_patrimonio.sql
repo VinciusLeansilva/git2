@@ -115,6 +115,7 @@ CREATE TABLE bens (
   observacoes TEXT NULL,
   baixado_em DATE NULL,
   motivo_baixa VARCHAR(500) NULL,
+  demo TINYINT(1) NOT NULL DEFAULT 0,
   criado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   criado_por INT UNSIGNED NULL,
   atualizado_em DATETIME NULL,

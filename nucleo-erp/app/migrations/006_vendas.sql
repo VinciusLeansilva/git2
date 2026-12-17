@@ -142,6 +142,7 @@ CREATE TABLE metas_vendas (
   ano SMALLINT UNSIGNED NOT NULL,
   mes TINYINT UNSIGNED NOT NULL,
   valor_meta DECIMAL(15,2) NOT NULL,
+  demo TINYINT(1) NOT NULL DEFAULT 0,
   UNIQUE KEY uq_meta (empresa_id, vendedor_id, ano, mes),
   CONSTRAINT fk_meta_empresa FOREIGN KEY (empresa_id) REFERENCES empresas_unidades(id),
   CONSTRAINT fk_meta_vendedor FOREIGN KEY (vendedor_id) REFERENCES usuarios(id),

@@ -208,7 +208,9 @@ final class Seeds
             $deposito = Estoque::depositoPadrao($empresaId);
             $hoje = date('Y-m-d');
             $dia = static fn (int $offset): string => date('Y-m-d', (int) strtotime("$hoje $offset days"));
-            $inicio = -84;
+            // A operação fictícia começa no 1º dia do mês retrasado: dois meses completos + o mês corrente.
+            $inicioData = date('Y-m-01', (int) strtotime(date('Y-m-01') . ' -2 months'));
+            $inicio = -(int) (new \DateTimeImmutable($inicioData))->diff(new \DateTimeImmutable($hoje))->days;
 
             // Vendedores de demonstração (inativos: não acessam o sistema).
             $vendedores = [$adminId];
@@ -260,12 +262,14 @@ final class Seeds
             ];
             $produtos = [];
             foreach ($catalogo as [$codigo, $nome, $un, $custo, $preco, $cat, $min, $ncm, $peso]) {
+                $custo = Dec::fromE4(Dec::mulDiv(Dec::e4($custo), 90, 100)); // custo negociado com o distribuidor
                 $id = DB::insert('produtos', [
                     'tipo' => 'PRODUTO', 'codigo' => $codigo, 'nome' => $nome, 'categoria_id' => $cats[$cat], 'unidade' => $un, 'ncm' => $ncm,
                     'grupo_tributario_id' => $grupo, 'preco_venda' => $preco, 'custo_referencia' => $custo, 'margem_alvo_percentual' => '45.0000',
                     'controla_estoque' => 1, 'estoque_minimo' => Dec::qty($min * 1000), 'demo' => 1, 'criado_por' => $adminId,
                 ]);
-                $produtos[] = ['id' => $id, 'custo' => Dec::e4($custo), 'preco' => Dec::cents($preco), 'min' => $min, 'peso' => $peso, 'kg' => $un === 'KG'];
+                $forn = match (substr($codigo, 0, 3)) { 'FER', 'MAN' => 0, 'FIX' => 1, 'EPI' => 2, default => in_array($codigo, ['ACE-004', 'ACE-005'], true) ? 3 : 1 };
+                $produtos[] = ['id' => $id, 'custo' => Dec::e4($custo), 'preco' => Dec::cents($preco), 'min' => $min, 'peso' => $peso, 'kg' => $un === 'KG', 'forn' => $forn];
             }
             // Promoção vigente para movimentar o giro
             DB::exec("UPDATE produtos SET preco_promocional = '24.90', promocao_inicio = ?, promocao_fim = ? WHERE codigo = 'MAN-003' AND demo = 1", [$dia(-5), $dia(10)]);
@@ -302,114 +306,145 @@ final class Seeds
             // Aporte inicial de capital
             Titulos::criar([
                 'empresa_id' => $empresaId, 'tipo' => 'RECEBER', 'descricao' => 'Aporte de capital dos sócios', 'plano_conta_id' => $pc('11.6'),
-                'valor_total' => 6_000_000, 'data_competencia' => $dia($inicio - 2), 'data_vencimento' => $dia($inicio - 2), 'demo' => 1,
-                'liquidar' => ['data_pagamento' => $dia($inicio - 2), 'conta_financeira_id' => $banco],
+                'valor_total' => 8_000_000, 'data_competencia' => $dia($inicio - 3), 'data_vencimento' => $dia($inicio - 3), 'demo' => 1,
+                'liquidar' => ['data_pagamento' => $dia($inicio - 3), 'conta_financeira_id' => $banco],
             ], false);
 
-            // Linha do tempo: compras, vendas, despesas e recebimentos em ordem cronológica.
-            $eventos = [];
-            $compraPlano = [
-                [$inicio, 0, 1.0], [$inicio + 1, 2, 1.0], [$inicio + 1, 1, 1.0],
-                [-44, 0, 0.6], [-40, 1, 0.5], [-38, 2, 0.5], [-14, 0, 0.5], [-12, 3, 0.4],
-            ];
-            foreach ($compraPlano as [$off, $forn, $fator]) {
-                $eventos[] = [$off, 0, 'compra', ['fornecedor' => $fornecedores[$forn], 'fator' => $fator, 'grupo' => $forn]];
-            }
-            for ($o = $inicio + 3; $o <= 0; $o++) {
+            // Bens do imobilizado comprados na abertura e ao longo do período
+            $bem = static function (string $codigo, string $nome, string $cat, string $ccod, int $valor, int $residual, int $vida, int $off, string $conta, int $forn)
+                use ($empresaId, $dia, $cc, $pc, $banco, $adminId): void {
+                $data = $dia($off);
+                $tid = Titulos::criar([
+                    'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => $nome . ' (imobilizado)', 'plano_conta_id' => $pc($conta),
+                    'valor_total' => $valor, 'data_competencia' => $data, 'data_vencimento' => $data, 'parceiro_id' => $forn,
+                    'rateio' => [['centro_custo_id' => $cc($ccod), 'percentual' => 1_000_000]], 'demo' => 1,
+                    'liquidar' => ['data_pagamento' => $data, 'conta_financeira_id' => $banco],
+                ], false);
+                DB::insert('bens', [
+                    'empresa_id' => $empresaId, 'codigo' => $codigo, 'nome' => $nome, 'categoria' => $cat, 'centro_custo_id' => $cc($ccod),
+                    'fornecedor_id' => $forn, 'data_aquisicao' => $data, 'valor_aquisicao' => Dec::money($valor), 'valor_residual' => Dec::money($residual),
+                    'vida_util_meses' => $vida, 'condicao' => 'NOVO', 'demo' => 1, 'criado_por' => $adminId,
+                    'observacoes' => 'Bem de demonstração (pagamento no título #' . $tid . ').',
+                ]);
+            };
+
+            // Linha do tempo em ordem cronológica: reposição semanal de estoque, vendas e depósitos do caixa.
+            $eventos = [[$inicio, 0, 'reposicao', []]];
+            for ($o = $inicio; $o <= 0; $o++) {
                 $dow = (int) date('N', (int) strtotime($dia($o)));
                 if ($dow === 7) {
                     continue;
                 }
-                $n = mt_rand(1, $dow === 6 ? 4 : 3) + ($o > -30 ? 1 : 0);
+                if ($dow === 1 && $o > $inicio) {
+                    $eventos[] = [$o, 0, 'reposicao', []];
+                }
+                $n = $dow === 6 ? mt_rand(8, 12) : mt_rand(6, 10);
                 for ($k = 0; $k < $n; $k++) {
                     $eventos[] = [$o, 2, 'venda', []];
                 }
-                if ($dow === 5) {
+                if ($dow === 5 || $dow === 6) {
                     $eventos[] = [$o, 3, 'deposito', []];
                 }
             }
-            $eventos[] = [-60, 1, 'imobilizado', []];
+            $eventos[] = [$inicio, 1, 'bem', ['DEMO-PAT-001', 'Notebook do escritório', 'INFORMATICA', '1', 420_000, 40_000, 36, '9.3', 3]];
+            $eventos[] = [$inicio, 1, 'bem', ['DEMO-PAT-002', 'Balcão expositor de vidro', 'MOVEL', '2.1', 360_000, 30_000, 120, '9.2', 0]];
+            $eventos[] = [$inicio + 9, 1, 'bem', ['DEMO-PAT-003', 'Paleteira manual 2.500 kg', 'EQUIPAMENTO', '3.1', 215_000, 20_000, 60, '9.1', 0]];
+            $eventos[] = [$inicio + 23, 1, 'bem', ['DEMO-PAT-004', 'Compressor de ar 50 L 2 HP', 'EQUIPAMENTO', '3.2', 289_000, 29_000, 60, '9.1', 3]];
+            $eventos[] = [$inicio + 37, 1, 'bem', ['DEMO-PAT-005', 'Furadeira de bancada (assistência técnica)', 'FERRAMENTA', '3.2', 189_000, 19_000, 60, '9.1', 0]];
             usort($eventos, static fn (array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
 
-            $ccLoja = $cc('2.1');
+            $comprar = static function (int $forn, string $data, int $off, array $itens, bool $receber = true) use ($fornecedores, $deposito, $dia, $forma, $banco, $hoje): int {
+                $compra = ['fornecedor_id' => $fornecedores[$forn], 'deposito_id' => $deposito, 'data_emissao' => $data, 'itens' => $itens, 'demo' => 1,
+                    'frete' => mt_rand(0, 2) > 0 ? mt_rand(8000, 25000) : 0, 'observacoes' => 'Compra de demonstração.'];
+                $total = Compras::calcular($compra)['total'];
+                $n = $total > 500_000 ? 3 : ($total > 150_000 ? 2 : 1);
+                $compra['condicao_pagamento'] = implode('/', array_map(static fn (int $k): string => (string) (28 * $k), range(1, $n))) . ' dias';
+                $compra['parcelas'] = [];
+                foreach (Dec::allocate($total, array_fill(0, $n, 1)) as $k => $valor) {
+                    $compra['parcelas'][] = ['vencimento' => $dia($off + 28 * ($k + 1)), 'valor' => $valor, 'forma_pagamento_id' => $forma('BOLETO')];
+                }
+                $cid = Compras::salvar(null, $compra);
+                if (!$receber) {
+                    return $cid;
+                }
+                Compras::aprovar($cid);
+                Compras::receber($cid, $data);
+                foreach (DB::all("SELECT id, data_vencimento FROM lancamentos WHERE origem = 'COMPRA' AND origem_id = ? AND data_vencimento < ?", [$cid, $hoje]) as $t) {
+                    Titulos::baixar((int) $t['id'], ['data_pagamento' => (string) $t['data_vencimento'], 'conta_financeira_id' => $banco]);
+                }
+                return $cid;
+            };
+
             foreach ($eventos as [$off, , $tipo, $x]) {
                 $data = $dia($off);
-                if ($tipo === 'compra') {
-                    $itens = [];
-                    foreach ($produtos as $i => $p) {
-                        if ($x['grupo'] !== 0 && ($i % 4) !== ($x['grupo'] % 4) && $x['grupo'] !== 0) {
-                            continue;
+                if ($tipo === 'reposicao') {
+                    // Ponto de pedido: repõe até ~10 semanas de giro o que caiu abaixo de ~4 semanas.
+                    foreach ([0, 1, 2, 3] as $forn) {
+                        if ($forn === 2 && $off > -18) {
+                            continue; // a última compra de EPIs está aprovada e aguardando entrega
                         }
-                        $qtd = max(1, (int) round($p['peso'] * 6 * $x['fator']));
-                        $custo = $p['custo'] + Dec::percentOf($p['custo'], mt_rand(-30000, 50000));
-                        $itens[] = ['produto_id' => $p['id'], 'quantidade' => $qtd * 1000, 'custo_unitario' => $custo];
-                    }
-                    if (!$itens) {
-                        continue;
-                    }
-                    $cid = Compras::salvar(null, ['fornecedor_id' => $x['fornecedor'], 'deposito_id' => $deposito, 'data_emissao' => $data, 'frete' => mt_rand(0, 1) ? mt_rand(8000, 25000) : 0, 'itens' => $itens, 'demo' => 1]);
-                    $total = Dec::cents((string) DB::val('SELECT total FROM compras WHERE id = ?', [$cid]));
-                    $partes = Dec::allocate($total, [1, 1, 1]);
-                    Compras::salvar($cid, ['fornecedor_id' => $x['fornecedor'], 'deposito_id' => $deposito, 'data_emissao' => $data, 'frete' => DB::val('SELECT frete FROM compras WHERE id = ?', [$cid]),
-                        'itens' => array_map(static fn (array $i): array => $i, $itens), 'demo' => 1,
-                        'parcelas' => [['vencimento' => $dia($off + 28), 'valor' => $partes[0]], ['vencimento' => $dia($off + 56), 'valor' => $partes[1]], ['vencimento' => $dia($off + 84), 'valor' => $partes[2]]]]);
-                    Compras::aprovar($cid);
-                    Compras::receber($cid, $data);
-                    foreach (DB::all("SELECT id, data_vencimento FROM lancamentos WHERE origem = 'COMPRA' AND origem_id = ?", [$cid]) as $t) {
-                        if ((string) $t['data_vencimento'] <= $hoje) {
-                            Titulos::baixar((int) $t['id'], ['data_pagamento' => (string) $t['data_vencimento'], 'conta_financeira_id' => $banco]);
+                        $itens = [];
+                        foreach ($produtos as $p) {
+                            if ($p['forn'] !== $forn) {
+                                continue;
+                            }
+                            $saldo = Estoque::saldo($p['id'], $deposito)['quantidade'];
+                            if ($saldo > $p['peso'] * 4000) {
+                                continue;
+                            }
+                            $qtd = $p['peso'] * 10_000 - $saldo;
+                            $qtd = $p['kg'] ? $qtd : intdiv($qtd + 999, 1000) * 1000;
+                            $itens[] = ['produto_id' => $p['id'], 'quantidade' => $qtd, 'custo_unitario' => $p['custo'] + Dec::percentOf($p['custo'], mt_rand(-60000, 60000))];
+                        }
+                        if ($itens) {
+                            $comprar($forn, $data, $off, $itens);
                         }
                     }
                 } elseif ($tipo === 'venda') {
                     self::vendaDemo($empresaId, $data, $off, $produtos, $servicos, $clientesPj, $clientesPf, $vendedores, $forma, $banco, $deposito);
                 } elseif ($tipo === 'deposito') {
                     $saldo = Titulos::saldoConta($caixa, $data);
-                    if ($saldo > 40_000) {
-                        Titulos::transferir(['conta_origem_id' => $caixa, 'conta_destino_id' => $banco, 'valor' => $saldo - 30_000, 'data' => $data, 'descricao' => 'Depósito do dinheiro do caixa no banco']);
+                    if ($saldo > 50_000) {
+                        Titulos::transferir(['conta_origem_id' => $caixa, 'conta_destino_id' => $banco, 'valor' => $saldo - 30_000, 'data' => $data,
+                            'descricao' => 'Depósito do dinheiro do caixa no banco', 'demo' => 1]);
                     }
-                } elseif ($tipo === 'imobilizado') {
-                    $tid = Titulos::criar([
-                        'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => 'Compressor de ar 50 L 2 HP (imobilizado)', 'plano_conta_id' => $pc('9.1'),
-                        'valor_total' => 289_000, 'data_competencia' => $data, 'data_vencimento' => $data, 'parceiro_id' => $fornecedores[3],
-                        'rateio' => [['centro_custo_id' => $cc('3.2'), 'percentual' => 1_000_000]], 'demo' => 1,
-                        'liquidar' => ['data_pagamento' => $data, 'conta_financeira_id' => $banco],
-                    ], false);
-                    DB::insert('bens', [
-                        'empresa_id' => $empresaId, 'codigo' => 'DEMO-PAT-001', 'nome' => 'Compressor de ar 50 L 2 HP', 'categoria' => 'EQUIPAMENTO',
-                        'centro_custo_id' => $cc('3.2'), 'fornecedor_id' => $fornecedores[3], 'data_aquisicao' => $data, 'valor_aquisicao' => '2890.00',
-                        'valor_residual' => '290.00', 'vida_util_meses' => 60, 'localizacao' => 'Assistência técnica', 'criado_por' => $adminId,
-                        'observacoes' => 'Bem de demonstração (título #' . $tid . ').',
-                    ]);
+                } elseif ($tipo === 'bem') {
+                    [$codigo, $nome, $cat, $ccod, $valor, $residual, $vida, $conta, $forn] = $x;
+                    $bem($codigo, $nome, $cat, $ccod, $valor, $residual, $vida, $off, $conta, $fornecedores[$forn]);
                 }
             }
 
-            // Outros bens (ferramentas da assistência e equipamentos)
-            foreach ([
-                ['DEMO-PAT-002', 'Notebook do escritório', 'INFORMATICA', '1', '4200.00', '400.00', 36, -150],
-                ['DEMO-PAT-003', 'Balcão expositor de vidro', 'MOVEL', '2.1', '3600.00', '300.00', 120, -300],
-                ['DEMO-PAT-004', 'Paleteira manual 2.500 kg', 'EQUIPAMENTO', '3.1', '2150.00', '200.00', 60, -200],
-                ['DEMO-PAT-005', 'Furadeira de bancada (assistência)', 'FERRAMENTA', '3.2', '1890.00', '190.00', 60, -120],
-            ] as [$codigo, $nome, $cat, $ccod, $valor, $residual, $vida, $off]) {
-                DB::insert('bens', [
-                    'empresa_id' => $empresaId, 'codigo' => $codigo, 'nome' => $nome, 'categoria' => $cat, 'centro_custo_id' => $cc($ccod),
-                    'data_aquisicao' => $dia($off), 'valor_aquisicao' => $valor, 'valor_residual' => $residual, 'vida_util_meses' => $vida,
-                    'criado_por' => $adminId, 'observacoes' => 'Bem de demonstração.',
-                ]);
+            // Compras em andamento: uma aguardando aprovação e uma aprovada aguardando a entrega.
+            $pendentes = array_values(array_filter($produtos, static fn (array $p): bool => $p['forn'] === 0));
+            $cid = $comprar(0, $dia(-1), -1, array_map(static fn (array $p): array => ['produto_id' => $p['id'], 'quantidade' => $p['peso'] * 3000, 'custo_unitario' => $p['custo']], array_slice($pendentes, 0, 5)), false);
+            Compras::enviarAprovacao($cid);
+            $epis = array_values(array_filter($produtos, static fn (array $p): bool => $p['forn'] === 2));
+            $cid = $comprar(2, $dia(-3), -3, array_map(static fn (array $p): array => ['produto_id' => $p['id'], 'quantidade' => $p['peso'] * 4000, 'custo_unitario' => $p['custo']], $epis), false);
+            Compras::aprovar($cid);
+
+            // Uma venda cancelada (cliente desistiu): estoque, receita e recebimento estornados.
+            $cancelar = DB::val("SELECT v.id FROM vendas v WHERE v.demo = 1 AND v.status IN ('FATURADO','ENTREGUE') AND v.cliente_id IS NOT NULL AND v.data_emissao <= ?
+                                 AND NOT EXISTS (SELECT 1 FROM vendas_parcelas vp JOIN formas_pagamento f ON f.id = vp.forma_pagamento_id WHERE vp.venda_id = v.id AND f.tipo NOT IN ('PIX','DINHEIRO'))
+                                 ORDER BY v.data_emissao DESC, v.id DESC LIMIT 1", [$dia(-6)]);
+            if ($cancelar) {
+                Vendas::cancelar((int) $cancelar, 'Cliente desistiu da compra e o valor foi devolvido (demonstração).');
             }
 
             // Despesas fixas dos últimos meses (pagas no vencimento) e do mês corrente/seguinte (em aberto).
             $fixas = [
-                ['5.2.1', 'Aluguel da loja', 450_000, 5, [['1', 1_000_000]]],
-                ['5.2.2', 'Energia elétrica', 84_000, 12, [['1', 600_000], ['3.2', 400_000]]],
+                ['5.2.1', 'Aluguel da loja', 380_000, 5, [['1', 1_000_000]]],
+                ['5.2.2', 'Energia elétrica', 72_000, 12, [['1', 600_000], ['3.2', 400_000]]],
+                ['5.2.3', 'Água e esgoto', 9_800, 12, [['1', 1_000_000]]],
                 ['5.3.1', 'Internet e telefonia', 24_990, 15, [['1', 1_000_000]]],
                 ['5.3.2', 'Sistemas e softwares', 38_900, 10, [['1', 1_000_000]]],
-                ['5.3.3', 'Honorários contábeis', 95_000, 10, [['4', 1_000_000]]],
-                ['5.1.1', 'Folha de pagamento', 1_300_000, 5, [['2.1', 700_000], ['3.1', 300_000]]],
-                ['5.1.2', 'Encargos sociais (INSS/FGTS)', 338_000, 20, [['2.1', 700_000], ['3.1', 300_000]]],
-                ['5.1.3', 'Pró-labore dos sócios', 600_000, 5, [['1', 1_000_000]]],
-                ['5.4.1', 'Anúncios e redes sociais', 150_000, 25, [['2.1', 500_000], ['2.2', 500_000]]],
+                ['5.3.3', 'Honorários contábeis', 85_000, 10, [['4', 1_000_000]]],
+                ['5.1.1', 'Folha de pagamento', 980_000, 5, [['2.1', 700_000], ['3.1', 300_000]]],
+                ['5.1.2', 'Encargos sociais (INSS/FGTS)', 265_000, 20, [['2.1', 700_000], ['3.1', 300_000]]],
+                ['5.1.4', 'Vale-transporte e vale-refeição', 186_000, 5, [['2.1', 700_000], ['3.1', 300_000]]],
+                ['5.1.3', 'Pró-labore dos sócios', 500_000, 5, [['1', 1_000_000]]],
+                ['5.4.1', 'Anúncios e redes sociais', 120_000, 25, [['2.1', 500_000], ['2.2', 500_000]]],
             ];
-            for ($m = -3; $m <= 0; $m++) {
+            for ($m = -2; $m <= 0; $m++) {
                 $comp = date('Y-m-01', (int) strtotime(date('Y-m-01') . " $m months"));
                 foreach ($fixas as $fi => [$conta, $desc, $valor, $diaVenc, $rateio]) {
                     $v = $valor;
@@ -417,7 +452,7 @@ final class Seeds
                         $v = $valor + Dec::percentOf($valor, mt_rand(-80000, 120000));
                     }
                     if ($conta === '5.4.1' && $m === -1) {
-                        $v = 210_000; // estouro do orçamento de marketing
+                        $v = 190_000; // campanha extra: estoura o orçamento de marketing
                     }
                     $pagaNoMesSeguinte = in_array($conta, ['5.1.1', '5.1.2', '5.1.3'], true);
                     $venc = $pagaNoMesSeguinte ? Recorrencias::vencimento(date('Y-m-01', (int) strtotime($comp . ' +1 month')), $diaVenc) : Recorrencias::vencimento($comp, $diaVenc);
@@ -427,7 +462,7 @@ final class Seeds
                         'rateio' => array_map(static fn (array $r): array => ['centro_custo_id' => $cc($r[0]), 'percentual' => $r[1]], $rateio), 'demo' => 1,
                     ], false);
                     if ($venc <= $hoje && !($conta === '5.3.1' && $m === 0)) {
-                        $atraso = ($conta === '5.2.2' && $m === -2) ? 3 : 0;
+                        $atraso = ($conta === '5.2.2' && $m === -1) ? 3 : 0;
                         Titulos::baixar($tid, [
                             'data_pagamento' => date('Y-m-d', min(strtotime($hoje), (int) strtotime("$venc +$atraso days"))), 'conta_financeira_id' => $banco,
                             'juros' => $atraso ? 252 : 0, 'multa' => $atraso ? Dec::percentOf($v, 20000) : 0,
@@ -502,23 +537,25 @@ final class Seeds
             $versao = DB::insert('orcamentos_versoes', ['empresa_id' => $raiz, 'ano' => $ano, 'nome' => 'Orçamento ' . $ano . ' (demonstração)', 'status' => 'RASCUNHO', 'criado_por' => $adminId]);
             $valores = [];
             $orc = [
-                ['1.1', '2.1', 9_500_000], ['3.1', '2.1', 5_000_000], ['4.1', '2.1', 280_000], ['4.2', '2.1', 160_000],
-                ['5.2.1', '1', 450_000], ['5.2.2', '1', 55_000], ['5.2.2', '3.2', 36_000], ['5.3.1', '1', 25_000], ['5.3.2', '1', 40_000],
-                ['5.3.3', '4', 95_000], ['5.1.1', '2.1', 910_000], ['5.1.1', '3.1', 390_000], ['5.1.2', '2.1', 236_600], ['5.1.2', '3.1', 101_400],
-                ['5.1.3', '1', 600_000], ['5.4.1', '2.1', 75_000], ['5.4.1', '2.2', 75_000],
+                ['1.1', '2.1', 9_000_000], ['3.1', '2.1', 4_900_000], ['4.1', '2.1', 250_000], ['4.2', '2.1', 150_000],
+                ['5.2.1', '1', 380_000], ['5.2.2', '1', 45_000], ['5.2.2', '3.2', 30_000], ['5.2.3', '1', 10_000], ['5.3.1', '1', 25_000],
+                ['5.3.2', '1', 40_000], ['5.3.3', '4', 85_000], ['5.1.1', '2.1', 686_000], ['5.1.1', '3.1', 294_000],
+                ['5.1.2', '2.1', 185_500], ['5.1.2', '3.1', 79_500], ['5.1.4', '2.1', 130_200], ['5.1.4', '3.1', 55_800],
+                ['5.1.3', '1', 500_000], ['5.4.1', '2.1', 60_000], ['5.4.1', '2.2', 60_000],
             ];
+            $mesInicial = (int) date('Y', (int) strtotime($inicioData)) === $ano ? (int) date('n', (int) strtotime($inicioData)) : 1;
             foreach ($orc as [$conta, $ccod, $valor]) {
-                for ($m = 1; $m <= 12; $m++) {
+                for ($m = $mesInicial; $m <= 12; $m++) {
                     $valores[$pc($conta)][$cc($ccod)][$m] = $valor;
                 }
             }
             Orcamento::salvarValores($versao, $valores);
             Orcamento::aprovarVersao($versao);
-            for ($m = -3; $m <= 0; $m++) {
+            for ($m = -2; $m <= 1; $m++) {
                 $t = (int) strtotime(date('Y-m-01') . " $m months");
-                DB::exec('INSERT IGNORE INTO metas_vendas (empresa_id, vendedor_id, ano, mes, valor_meta) VALUES (?, NULL, ?, ?, ?)', [$empresaId, (int) date('Y', $t), (int) date('n', $t), '90000.00']);
+                DB::exec('INSERT IGNORE INTO metas_vendas (empresa_id, vendedor_id, ano, mes, valor_meta, demo) VALUES (?, NULL, ?, ?, ?, 1)', [$empresaId, (int) date('Y', $t), (int) date('n', $t), '90000.00']);
                 foreach (array_slice($vendedores, 1) as $vid) {
-                    DB::exec('INSERT IGNORE INTO metas_vendas (empresa_id, vendedor_id, ano, mes, valor_meta) VALUES (?, ?, ?, ?, ?)', [$empresaId, $vid, (int) date('Y', $t), (int) date('n', $t), '30000.00']);
+                    DB::exec('INSERT IGNORE INTO metas_vendas (empresa_id, vendedor_id, ano, mes, valor_meta, demo) VALUES (?, ?, ?, ?, ?, 1)', [$empresaId, $vid, (int) date('Y', $t), (int) date('n', $t), '30000.00']);
                 }
             }
 
@@ -598,99 +635,180 @@ final class Seeds
 
     /**
      * Remove os dados de demonstração (antes de começar a usar de verdade). Só é permitido
-     * enquanto nenhum período foi fechado.
-     * @return array<string,int>
+     * enquanto nenhum período foi fechado e quando nenhum registro real depende deles.
+     * @return array<string,int> quantidades removidas
      */
     public static function removerDemonstracao(string $motivo): array
     {
-        if (DB::val('SELECT 1 FROM empresas_unidades WHERE fechado_ate IS NOT NULL LIMIT 1')) {
-            throw ValidationException::one('demo', 'Já existe período fechado; os dados de demonstração não podem mais ser removidos.');
-        }
         if (!Auth::isAdmin()) {
             throw new HttpException(403, 'Somente administradores podem remover os dados de demonstração.');
         }
+        $motivo = trim($motivo);
+        if (mb_strlen($motivo) < 10) {
+            throw ValidationException::one('motivo', 'Informe a justificativa (mínimo de 10 caracteres).');
+        }
         return DB::tx(static function () use ($motivo): array {
-            $n = [];
-            $vendas = array_map('intval', DB::col('SELECT id FROM vendas WHERE demo = 1'));
-            $compras = array_map('intval', DB::col('SELECT id FROM compras WHERE demo = 1'));
-            $bens = array_map('intval', DB::col("SELECT id FROM bens WHERE codigo LIKE 'DEMO-%'"));
-            $produtos = array_map('intval', DB::col('SELECT id FROM produtos WHERE demo = 1'));
-            $parceiros = array_map('intval', DB::col('SELECT id FROM parceiros WHERE demo = 1'));
-            $lanc = array_map('intval', DB::col('SELECT id FROM lancamentos WHERE demo = 1'));
-            if ($bens) {
-                $lanc = array_merge($lanc, array_map('intval', DB::col("SELECT id FROM lancamentos WHERE origem = 'DEPRECIACAO' AND origem_id IN (" . DB::in($bens) . ')', $bens)));
+            if (DB::val('SELECT 1 FROM empresas_unidades WHERE fechado_ate IS NOT NULL LIMIT 1')) {
+                throw ValidationException::one('demo', 'Já existe período fechado; os dados de demonstração não podem mais ser removidos.');
             }
-            if ($vendas) {
-                $lanc = array_merge($lanc, array_map('intval', DB::col("SELECT id FROM lancamentos WHERE origem = 'VENDA' AND origem_id IN (" . DB::in($vendas) . ')', $vendas)));
-            }
-            if ($compras) {
-                $lanc = array_merge($lanc, array_map('intval', DB::col("SELECT id FROM lancamentos WHERE origem = 'COMPRA' AND origem_id IN (" . DB::in($compras) . ')', $compras)));
-            }
-            $lanc = array_values(array_unique($lanc));
-            $del = static function (string $sql, array $ids) use (&$n): void {
-                if (!$ids) {
-                    return;
+            $sel = static function (string $sql, array $ids = [null]): array {
+                $out = [];
+                foreach (array_chunk($ids, 800) as $chunk) {
+                    $out = array_merge($out, DB::col(str_contains($sql, '%s') ? sprintf($sql, DB::in($chunk)) : $sql, str_contains($sql, '%s') ? $chunk : []));
                 }
-                foreach (array_chunk($ids, 500) as $chunk) {
+                return array_values(array_unique(array_map('intval', $out)));
+            };
+            $run = static function (string $sql, array $ids): void {
+                foreach (array_chunk($ids, 800) as $chunk) {
                     DB::exec(sprintf($sql, DB::in($chunk)), $chunk);
                 }
             };
-            if ($lanc) {
-                $liqs = [];
-                foreach (array_chunk($lanc, 500) as $chunk) {
-                    $liqs = array_merge($liqs, array_map('intval', DB::col('SELECT id FROM lancamentos_liquidacoes WHERE lancamento_id IN (' . DB::in($chunk) . ')', $chunk)));
-                }
-                $ajustes = [];
-                foreach (array_chunk($liqs, 500) as $chunk) {
-                    $ajustes = array_merge($ajustes, array_map('intval', DB::col("SELECT id FROM lancamentos WHERE origem = 'BAIXA' AND origem_id IN (" . DB::in($chunk) . ')', $chunk)));
-                }
-                $lanc = array_values(array_unique(array_merge($lanc, $ajustes)));
-                $del('DELETE FROM conciliacoes WHERE liquidacao_id IN (%s)', $liqs);
-                $del('UPDATE lancamentos_liquidacoes SET estorno_de_id = NULL WHERE id IN (%s)', $liqs);
-                $del('DELETE FROM lancamentos_liquidacoes WHERE id IN (%s)', $liqs);
-                $del('UPDATE vendas_parcelas SET lancamento_id = NULL WHERE lancamento_id IN (%s)', $lanc);
-                $del('UPDATE compras_parcelas SET lancamento_id = NULL WHERE lancamento_id IN (%s)', $lanc);
-                $del('UPDATE solicitacoes_despesa SET lancamento_id = NULL WHERE lancamento_id IN (%s)', $lanc);
-                $del('DELETE FROM depreciacoes WHERE lancamento_id IN (%s)', $lanc);
-                $del('DELETE FROM lancamentos_rateio WHERE lancamento_id IN (%s)', $lanc);
-                $del('UPDATE lancamentos SET estorno_de_id = NULL WHERE id IN (%s)', $lanc);
-                $del('DELETE FROM lancamentos WHERE id IN (%s)', $lanc);
+            $conta = static fn (string $sql, array $ids): int => $ids ? array_sum(array_map(
+                static fn (array $c): int => (int) DB::val(sprintf($sql, DB::in($c)), $c), array_chunk($ids, 800)
+            )) : 0;
+
+            $vendas = $sel('SELECT id FROM vendas WHERE demo = 1');
+            $compras = $sel('SELECT id FROM compras WHERE demo = 1');
+            $produtos = $sel('SELECT id FROM produtos WHERE demo = 1');
+            $parceiros = $sel('SELECT id FROM parceiros WHERE demo = 1');
+            $bens = $sel('SELECT id FROM bens WHERE demo = 1');
+            $oport = $sel('SELECT id FROM oportunidades WHERE demo = 1');
+            $transf = $sel('SELECT id FROM transferencias WHERE demo = 1');
+            if ($transf) {
+                $transf = array_values(array_unique(array_merge($transf, $sel('SELECT id FROM transferencias WHERE estorno_de_id IN (%s)', $transf))));
             }
-            $n['lancamentos'] = count($lanc);
-            $del('DELETE FROM oportunidades WHERE venda_id IN (%s)', $vendas);
-            DB::exec('DELETE FROM oportunidades WHERE demo = 1');
+
+            // Registros reais que dependem dos dados de demonstração impedem a remoção.
+            $bloqueios = [];
+            $checar = static function (string $rotulo, int $n) use (&$bloqueios): void {
+                if ($n > 0) {
+                    $bloqueios[] = sprintf('%d %s', $n, $rotulo);
+                }
+            };
+            $checar('venda(s) reais usam clientes de demonstração', $conta('SELECT COUNT(*) FROM vendas WHERE demo = 0 AND cliente_id IN (%s)', $parceiros));
+            $checar('venda(s) reais usam produtos de demonstração', $conta('SELECT COUNT(DISTINCT v.id) FROM vendas v JOIN vendas_itens i ON i.venda_id = v.id WHERE v.demo = 0 AND i.produto_id IN (%s)', $produtos));
+            $checar('compra(s) reais usam fornecedores de demonstração', $conta('SELECT COUNT(*) FROM compras WHERE demo = 0 AND fornecedor_id IN (%s)', $parceiros));
+            $checar('compra(s) reais usam produtos de demonstração', $conta('SELECT COUNT(DISTINCT c.id) FROM compras c JOIN compras_itens i ON i.compra_id = c.id WHERE c.demo = 0 AND i.produto_id IN (%s)', $produtos));
+            $checar('recorrência(s) usam parceiros de demonstração', $conta('SELECT COUNT(*) FROM recorrencias WHERE parceiro_id IN (%s)', $parceiros));
+            $checar('NF-e de produção usam dados de demonstração', $conta("SELECT COUNT(*) FROM nfes WHERE ambiente = 1 AND status IN ('AUTORIZADA','CANCELADA','DENEGADA') AND destinatario_id IN (%s)", $parceiros)
+                + $conta("SELECT COUNT(*) FROM nfes WHERE ambiente = 1 AND status IN ('AUTORIZADA','CANCELADA','DENEGADA') AND venda_id IN (%s)", $vendas));
+
+            // Lançamentos: os de demonstração, os gerados por vendas/compras/bens de demonstração, seus estornos e ajustes de baixa.
+            $lanc = $sel('SELECT id FROM lancamentos WHERE demo = 1');
+            $lanc = array_merge($lanc, $sel("SELECT id FROM lancamentos WHERE origem = 'VENDA' AND origem_id IN (%s)", $vendas));
+            $lanc = array_merge($lanc, $sel("SELECT id FROM lancamentos WHERE origem = 'COMPRA' AND origem_id IN (%s)", $compras));
+            $lanc = array_merge($lanc, $sel("SELECT id FROM lancamentos WHERE origem = 'DEPRECIACAO' AND origem_id IN (%s)", $bens));
+            $lanc = array_values(array_unique($lanc));
+            $liqs = [];
+            for ($i = 0; $i < 4; $i++) {
+                $liqs = $sel('SELECT id FROM lancamentos_liquidacoes WHERE lancamento_id IN (%s)', $lanc ?: [0]);
+                $mais = array_merge(
+                    $sel('SELECT id FROM lancamentos WHERE estorno_de_id IN (%s)', $lanc ?: [0]),
+                    $sel("SELECT id FROM lancamentos WHERE origem = 'BAIXA' AND origem_id IN (%s)", $liqs ?: [0])
+                );
+                $novo = array_values(array_unique(array_merge($lanc, $mais)));
+                if (count($novo) === count($lanc)) {
+                    break;
+                }
+                $lanc = $novo;
+            }
+            $checar('lançamento(s) reais usam parceiros de demonstração', $lanc
+                ? $conta('SELECT COUNT(*) FROM lancamentos WHERE parceiro_id IN (%s) AND id NOT IN (' . implode(',', $lanc) . ')', $parceiros)
+                : $conta('SELECT COUNT(*) FROM lancamentos WHERE parceiro_id IN (%s)', $parceiros));
+            if ($bloqueios) {
+                throw ValidationException::one('demo', 'Não é possível remover os dados de demonstração: ' . implode('; ', $bloqueios) . '. Ajuste esses registros e tente novamente.');
+            }
+
+            $n = ['vendas' => count($vendas), 'compras' => count($compras), 'lancamentos' => count($lanc), 'produtos' => count($produtos),
+                'parceiros' => count($parceiros), 'bens' => count($bens), 'oportunidades' => count($oport), 'transferencias' => count($transf)];
+
+            // NF-e de homologação (sem validade fiscal) emitidas com dados de demonstração
+            $nfes = array_merge($sel('SELECT id FROM nfes WHERE venda_id IN (%s)', $vendas ?: [0]), $sel('SELECT id FROM nfes WHERE destinatario_id IN (%s)', $parceiros ?: [0]));
+            if ($nfes) {
+                $run('DELETE FROM nfes_eventos WHERE nfe_id IN (%s)', $nfes);
+                $run('DELETE FROM nfes WHERE id IN (%s)', $nfes);
+            }
+            // CRM
+            if ($oport || $parceiros) {
+                $run('DELETE FROM atividades WHERE oportunidade_id IN (%s)', $oport ?: [0]);
+                $run('DELETE FROM atividades WHERE parceiro_id IN (%s)', $parceiros ?: [0]);
+                $run('UPDATE vendas SET oportunidade_id = NULL WHERE oportunidade_id IN (%s)', $oport ?: [0]);
+            }
             if ($vendas) {
-                $del('UPDATE nfes SET venda_id = NULL WHERE venda_id IN (%s)', $vendas);
+                $run('UPDATE oportunidades SET venda_id = NULL WHERE venda_id IN (%s)', $vendas);
+                $run('DELETE FROM vendas WHERE id IN (%s)', $vendas); // itens e parcelas em cascata
             }
-            $del('DELETE FROM vendas WHERE id IN (%s)', $vendas);
-            $n['vendas'] = count($vendas);
-            $del('UPDATE nfe_importacoes SET compra_id = NULL, status = \'PENDENTE\' WHERE compra_id IN (%s)', $compras);
-            $del('DELETE FROM compras WHERE id IN (%s)', $compras);
-            $n['compras'] = count($compras);
+            if ($oport) {
+                $run('DELETE FROM oportunidades WHERE id IN (%s)', $oport);
+            }
+            if ($compras) {
+                $run("UPDATE nfe_importacoes SET compra_id = NULL, status = 'PENDENTE' WHERE compra_id IN (%s)", $compras);
+                $run('DELETE FROM compras WHERE id IN (%s)', $compras); // itens e parcelas em cascata
+            }
+            // Financeiro
+            $desconciliar = static function (array $concIds) use ($run): void {
+                if (!$concIds) {
+                    return;
+                }
+                $run("UPDATE extratos_transacoes SET status = 'PENDENTE' WHERE id IN (SELECT transacao_id FROM conciliacoes WHERE id IN (%s))", $concIds);
+                $run('DELETE FROM conciliacoes WHERE id IN (%s)', $concIds);
+            };
+            if ($lanc) {
+                if ($liqs) {
+                    $desconciliar($sel('SELECT id FROM conciliacoes WHERE liquidacao_id IN (%s)', $liqs));
+                    $run('DELETE FROM lancamentos_liquidacoes WHERE id IN (%s) AND estorno_de_id IS NOT NULL', $liqs);
+                    $run('DELETE FROM lancamentos_liquidacoes WHERE id IN (%s)', $liqs);
+                }
+                $run('UPDATE vendas_parcelas SET lancamento_id = NULL WHERE lancamento_id IN (%s)', $lanc);
+                $run('UPDATE compras_parcelas SET lancamento_id = NULL WHERE lancamento_id IN (%s)', $lanc);
+                $run('UPDATE solicitacoes_despesa SET lancamento_id = NULL WHERE lancamento_id IN (%s)', $lanc);
+                $run('UPDATE manutencoes SET lancamento_id = NULL WHERE lancamento_id IN (%s)', $lanc);
+                $run('DELETE FROM depreciacoes WHERE lancamento_id IN (%s)', $lanc);
+                $run('DELETE FROM lancamentos_rateio WHERE lancamento_id IN (%s)', $lanc);
+                $run('DELETE FROM lancamentos WHERE id IN (%s) AND estorno_de_id IS NOT NULL', $lanc);
+                $run('DELETE FROM lancamentos WHERE id IN (%s)', $lanc);
+            }
+            if ($transf) {
+                $desconciliar($sel('SELECT id FROM conciliacoes WHERE transferencia_id IN (%s)', $transf));
+                $run('UPDATE caixas_movimentos SET transferencia_id = NULL WHERE transferencia_id IN (%s)', $transf);
+                $run('DELETE FROM transferencias WHERE id IN (%s) AND estorno_de_id IS NOT NULL', $transf);
+                $run('DELETE FROM transferencias WHERE id IN (%s)', $transf);
+            }
+            // Estoque e catálogo
             if ($produtos) {
-                $del('UPDATE estoque_movimentos SET estorno_de_id = NULL WHERE produto_id IN (%s)', $produtos);
-                $del('DELETE FROM estoque_movimentos WHERE produto_id IN (%s)', $produtos);
-                $del('DELETE FROM estoque_saldos WHERE produto_id IN (%s)', $produtos);
-                $del('DELETE FROM inventarios_itens WHERE produto_id IN (%s)', $produtos);
-                $del('DELETE FROM tabelas_preco_itens WHERE produto_id IN (%s)', $produtos);
-                $del('DELETE FROM produtos WHERE id IN (%s)', $produtos);
+                $run('DELETE FROM estoque_movimentos WHERE produto_id IN (%s) AND estorno_de_id IS NOT NULL', $produtos);
+                $run('DELETE FROM estoque_movimentos WHERE produto_id IN (%s)', $produtos);
+                $run('DELETE FROM estoque_saldos WHERE produto_id IN (%s)', $produtos);
+                $run('DELETE FROM inventarios_itens WHERE produto_id IN (%s)', $produtos);
+                $run('DELETE FROM produtos WHERE id IN (%s)', $produtos); // preços e fornecedores em cascata
+                DB::exec("DELETE c FROM categorias_produto c LEFT JOIN produtos p ON p.categoria_id = c.id LEFT JOIN categorias_produto f ON f.parent_id = c.id
+                          WHERE p.id IS NULL AND f.id IS NULL AND c.nome IN ('Ferramentas elétricas','Ferramentas manuais','EPI — proteção individual','Fixação','Acessórios e consumíveis','Serviços')");
             }
-            $n['produtos'] = count($produtos);
-            DB::exec("DELETE FROM categorias_produto WHERE id NOT IN (SELECT categoria_id FROM produtos WHERE categoria_id IS NOT NULL) AND nome IN ('Ferramentas elétricas','Ferramentas manuais','EPI — proteção individual','Fixação','Acessórios e consumíveis','Serviços')");
+            // Patrimônio
             if ($bens) {
-                $del('DELETE FROM emprestimos WHERE bem_id IN (%s)', $bens);
-                $del('DELETE FROM manutencoes WHERE bem_id IN (%s)', $bens);
-                $del('DELETE FROM depreciacoes WHERE bem_id IN (%s)', $bens);
-                $del('DELETE FROM bens WHERE id IN (%s)', $bens);
+                $run('DELETE FROM emprestimos WHERE bem_id IN (%s)', $bens);
+                $run('DELETE FROM manutencoes WHERE bem_id IN (%s)', $bens);
+                $run('DELETE FROM depreciacoes WHERE bem_id IN (%s)', $bens);
+                $run('DELETE FROM bens WHERE id IN (%s)', $bens);
             }
-            $n['bens'] = count($bens);
-            $del('DELETE FROM parceiros_contatos WHERE parceiro_id IN (%s)', $parceiros);
-            $del('DELETE FROM parceiros WHERE id IN (%s)', $parceiros);
-            $n['parceiros'] = count($parceiros);
-            DB::exec("DELETE FROM transferencias WHERE descricao = 'Depósito do dinheiro do caixa no banco'");
-            DB::exec("DELETE FROM orcamentos_versoes WHERE nome LIKE '%(demonstração)'");
-            DB::exec("DELETE FROM metas_vendas WHERE vendedor_id IN (SELECT id FROM usuarios WHERE email LIKE '%.demo@exemplo.invalid')");
-            Audit::record('configuracoes', 'demonstracao', 'REMOVER_DEMONSTRACAO', null, $n, $motivo);
+            if ($parceiros) {
+                $run('UPDATE bens SET fornecedor_id = NULL WHERE fornecedor_id IN (%s)', $parceiros);
+                $run('UPDATE manutencoes SET fornecedor_id = NULL WHERE fornecedor_id IN (%s)', $parceiros);
+                $run('DELETE FROM parceiros WHERE id IN (%s)', $parceiros); // contatos e vínculos de fornecimento em cascata
+            }
+            // Controladoria e metas
+            $n['orcamentos'] = DB::exec("DELETE FROM orcamentos_versoes WHERE nome LIKE '%(demonstração)'");
+            DB::exec('DELETE FROM metas_vendas WHERE demo = 1');
+            // Numeração recomeça se não restou nenhum documento.
+            foreach (array_map('intval', DB::col('SELECT id FROM empresas_unidades')) as $emp) {
+                if (!DB::val('SELECT 1 FROM vendas WHERE empresa_id = ? LIMIT 1', [$emp])) {
+                    Numeracao::definir('VENDA', 1001, $emp);
+                }
+                if (!DB::val('SELECT 1 FROM compras WHERE empresa_id = ? LIMIT 1', [$emp])) {
+                    Numeracao::definir('COMPRA', 1, $emp);
+                }
+            }
+            Audit::record('configuracoes', 0, 'REMOVER_DEMONSTRACAO', null, $n, $motivo);
             return $n;
         });
     }

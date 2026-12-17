@@ -528,7 +528,7 @@ final class Titulos
             $descricao = trim((string) ($d['descricao'] ?? '')) ?: 'Transferência entre contas';
             $id = DB::insert('transferencias', [
                 'empresa_id' => $empresaId, 'conta_origem_id' => $origem, 'conta_destino_id' => $destino, 'data' => $data,
-                'valor' => Dec::money($valor), 'descricao' => mb_substr($descricao, 0, 255), 'criado_por' => Auth::id(),
+                'valor' => Dec::money($valor), 'descricao' => mb_substr($descricao, 0, 255), 'demo' => empty($d['demo']) ? 0 : 1, 'criado_por' => Auth::id(),
             ]);
             Audit::record('transferencias', $id, 'CRIAR', null, ['conta_origem_id' => $origem, 'conta_destino_id' => $destino, 'valor' => Dec::money($valor), 'data' => $data], null, $empresaId);
             return $id;
@@ -556,7 +556,7 @@ final class Titulos
             $estId = DB::insert('transferencias', [
                 'empresa_id' => $empresaId, 'conta_origem_id' => $t['conta_origem_id'], 'conta_destino_id' => $t['conta_destino_id'],
                 'data' => $data, 'valor' => $t['valor'], 'descricao' => mb_substr('Estorno: ' . $t['descricao'], 0, 255),
-                'sinal' => -1, 'estorno_de_id' => $id, 'criado_por' => Auth::id(),
+                'sinal' => -1, 'estorno_de_id' => $id, 'demo' => (int) ($t['demo'] ?? 0), 'criado_por' => Auth::id(),
             ]);
             DB::exec('UPDATE transferencias SET estornada = 1 WHERE id = ?', [$id]);
             Audit::record('transferencias', $id, 'ESTORNAR', ['estornada' => 0], ['estornada' => 1, 'estorno_id' => $estId], $motivo, $empresaId);
