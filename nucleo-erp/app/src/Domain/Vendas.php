@@ -42,89 +42,488 @@ final class Vendas
      */
     public static function calcular(array $d): array
     {
+        [$calc, $erros] = self::apurar($d);
+        if ($erros) {
+            throw self::erroValidacao($erros);
+        }
+        return $calc;
+    }
+
+    /**
+     * Prévia ao vivo da tela de proposta/pedido: totais, avisos (estoque, desconto acima do limite),
+     * prazo em dias úteis com a previsão de entrega e o cronograma de pagamento por marcos.
+     * Tolerante: itens com erro ficam de fora dos totais e voltam em "erros" (chave itens.N.campo).
+     * @param array<string,mixed> $d mesmo formato de salvar()
+     * @return array<string,mixed>
+     */
+    public static function previa(array $d, ?int $vendaId = null): array
+    {
+        $atual = $vendaId !== null ? self::buscar($vendaId) : null;
+        [$calc, $erros] = self::apurar($d);
+        $empresaId = $atual ? (int) $atual['empresa_id'] : Empresa::id();
+        $deposito = isset($d['deposito_id']) && (int) $d['deposito_id'] > 0 ? (int) $d['deposito_id']
+            : ($atual ? (int) $atual['deposito_id'] : Estoque::depositoPadrao($empresaId));
+        $verCustos = Auth::can('produtos.ver_custos');
+
+        // Estoque: o que este pedido já reservou (quando aprovado) volta a ficar disponível para ele mesmo.
+        $proprio = [];
+        if ($atual && $atual['status'] === 'APROVADO' && Settings::bool('vendas_reserva_estoque')) {
+            foreach (DB::all('SELECT produto_id, SUM(quantidade) q FROM vendas_itens WHERE venda_id = ? GROUP BY produto_id', [(int) $atual['id']]) as $r) {
+                $proprio[(int) $r['produto_id']] = Dec::milli((string) $r['q']);
+            }
+        }
+        $pedido = [];
+        foreach ($calc['itens'] as $it) {
+            if ((int) $it['produto']['controla_estoque'] && $it['produto']['tipo'] === 'PRODUTO') {
+                $pedido[$it['produto_id']] = ($pedido[$it['produto_id']] ?? 0) + $it['quantidade'];
+            }
+        }
+        $saldos = [];
+        foreach (array_keys($pedido) as $pid) {
+            $s = Estoque::saldo($pid, $deposito);
+            $saldos[$pid] = $s + ['livre' => $s['disponivel'] + ($proprio[$pid] ?? 0)];
+        }
+        $limite = Auth::descontoMaximoE4();
+        $avisos = [];
+        $itens = [];
+        foreach ($calc['itens'] as $it) {
+            $p = $it['produto'];
+            $pid = $it['produto_id'];
+            $aviso = null;
+            if (isset($saldos[$pid]) && $pedido[$pid] > $saldos[$pid]['livre']) {
+                $aviso = sprintf('Estoque insuficiente: %s %s disponíveis no depósito.', Dec::format(max(0, $saldos[$pid]['livre']), 3, 0), $p['unidade']);
+                $avisos[] = ['tipo' => 'estoque', 'indice' => $it['indice'], 'texto' => sprintf('Item %d (%s): %s', $it['indice'] + 1, $p['codigo'], lcfirst($aviso))];
+            }
+            if ($limite !== null && !Auth::sistema() && $it['desconto_percentual'] > $limite) {
+                $avisos[] = ['tipo' => 'desconto', 'indice' => $it['indice'], 'texto' => sprintf(
+                    'Item %d: desconto de %s%% acima do seu limite de %s%%.', $it['indice'] + 1, Dec::format($it['desconto_percentual'], 4, 0, 2), Dec::format($limite, 4, 0, 2)
+                )];
+            }
+            $custo = $verCustos && !self::sobEncomenda($p) ? Estoque::custoMedio($pid, $deposito) : null;
+            $itens[] = [
+                'indice' => $it['indice'], 'produto_id' => $pid, 'codigo' => $p['codigo'], 'descricao' => $it['descricao'], 'unidade' => $it['unidade'],
+                'quantidade' => $it['quantidade'], 'preco_unitario' => $it['preco_unitario'], 'preco_tabela' => Precos::preco($p, $calc['tabela_preco_id'], $calc['data']),
+                'desconto_percentual' => $it['desconto_percentual'], 'desconto_valor' => $it['desconto_valor'], 'bruto' => $it['bruto'], 'total' => $it['total'],
+                'sob_encomenda' => self::sobEncomenda($p), 'controla_estoque' => (bool) (int) $p['controla_estoque'],
+                'estoque' => isset($saldos[$pid]) ? $saldos[$pid]['livre'] : null, 'aviso' => $aviso, 'prazo_dias_uteis' => $it['prazo_dias_uteis'],
+                'custo_unitario' => $custo, 'margem' => $custo !== null && $it['total'] > 0
+                    ? Dec::mulDiv($it['total'] - Dec::lineTotal($it['quantidade'], $custo, 4), 1_000_000, $it['total']) : null,
+            ];
+        }
+        if ($limite !== null && !Auth::sistema() && $calc['desconto_total_pct'] > $limite) {
+            $avisos[] = ['tipo' => 'desconto', 'indice' => null, 'texto' => sprintf(
+                'Desconto total de %s%% acima do seu limite de %s%%. Peça a um gerente para aplicar.', Dec::format($calc['desconto_total_pct'], 4, 0, 2), Dec::format($limite, 4, 0, 2)
+            )];
+        }
+        $emissao = $atual ? (string) $atual['data_emissao'] : date('Y-m-d');
+        $base = $atual && $atual['aprovado_em'] ? substr((string) $atual['aprovado_em'], 0, 10) : $emissao;
+        $prazo = $calc['prazo_dias_uteis'];
+        $previsao = $prazo !== null && $prazo > 0 ? self::adicionarDiasUteis($base, $prazo) : null;
+        $plano = self::planoPagamento((array) ($d['parcelas'] ?? []), $calc['total'], $emissao, self::dataOuNull((string) ($d['previsao_entrega'] ?? '')) ?? $previsao, true);
+        return [
+            'ok' => true, 'itens' => $itens, 'erros' => $erros + $plano['erros'], 'avisos' => $avisos,
+            'totais' => array_intersect_key($calc, array_flip(['subtotal', 'desconto_itens', 'desconto', 'frete', 'outras_despesas', 'total', 'desconto_total_pct'])),
+            'limite_desconto' => $limite, 'prazo_dias_uteis' => $prazo, 'previsao_sugerida' => $previsao, 'base_prazo' => $base,
+            'aprovado' => (bool) ($atual['aprovado_em'] ?? null),
+            'parcelas' => array_map(static fn (array $l): array => array_intersect_key($l, array_flip(['descricao', 'gatilho', 'percentual', 'valor', 'vencimento', 'forma_pagamento_id'])), $plano['linhas']),
+            'parcelas_soma' => $plano['soma'],
+        ];
+    }
+
+    /**
+     * Venda para leitura (ficha, impressão) com a mesma regra de acesso de travar(), sem bloquear a linha.
+     * @return array<string,mixed>
+     */
+    public static function buscar(int $id): array
+    {
+        $v = DB::one('SELECT * FROM vendas WHERE id = ?', [$id]);
+        if (!$v) {
+            throw new HttpException(404, 'Venda não encontrada.');
+        }
+        if (!self::podeVer($v)) {
+            throw new HttpException(403, 'Você não tem acesso a esta venda: seu perfil vê apenas as propostas e pedidos em que você é o vendedor.');
+        }
+        return $v;
+    }
+
+    /** O usuário pode ver esta venda? (empresa acessível e, sem "vendas.todas", só as próprias). @param array<string,mixed> $v */
+    public static function podeVer(array $v): bool
+    {
+        if (Auth::sistema() || Auth::isAdmin()) {
+            return true;
+        }
+        $empresas = array_map(static fn (array $e): int => (int) $e['id'], Empresa::acessiveis());
+        if (!in_array((int) $v['empresa_id'], $empresas, true)) {
+            return false;
+        }
+        return Auth::can('vendas.todas') || Auth::can('pdv.gerenciar') || (Auth::check() && (int) $v['vendedor_id'] === Auth::id());
+    }
+
+    /** Item sob encomenda (molde, estampo, dispositivo, peça usinada, serviço): sem estoque, fabricado por ordem de produção. @param array<string,mixed> $produto */
+    public static function sobEncomenda(array $produto): bool
+    {
+        return !(int) ($produto['controla_estoque'] ?? 0);
+    }
+
+    /**
+     * Resultado (margem) da venda: CMV real quando faturada, custo médio atual quando ainda não.
+     * Itens sob encomenda sem custo apurado pela produção ficam "pendentes" e não entram na margem.
+     * @param array<string,mixed> $v linha de vendas
+     * @param list<array<string,mixed>> $itens vendas_itens com controla_estoque, produto_comissao e produto_tipo
+     * @return array<string,mixed>
+     */
+    public static function resultado(array $v, array $itens): array
+    {
+        $faturada = in_array($v['status'], ['FATURADO', 'ENTREGUE'], true);
+        $total = Dec::cents((string) $v['total']);
+        $pctVendedor = $v['vendedor_id'] ? DB::val('SELECT comissao_percentual FROM usuarios WHERE id = ?', [(int) $v['vendedor_id']]) : null;
+        $custo = 0;
+        $comissao = 0;
+        $pendentes = 0;
+        $receitaConhecida = 0;
+        $porItem = [];
+        foreach ($itens as $it) {
+            $q = Dec::milli((string) $it['quantidade']);
+            $itTotal = Dec::cents((string) $it['total']);
+            $sob = !(int) $it['controla_estoque'];
+            if ($it['custo_unitario'] !== null) {
+                $cu = Dec::e4((string) $it['custo_unitario']);
+            } elseif ($sob) {
+                $cu = null;
+            } else {
+                $cu = $faturada ? 0 : Estoque::custoMedio((int) $it['produto_id'], (int) $v['deposito_id']);
+            }
+            $pct = $it['produto_comissao'] !== null ? Dec::e4((string) $it['produto_comissao']) : ($pctVendedor !== null ? Dec::e4((string) $pctVendedor) : 0);
+            $comissao += Dec::percentOf($itTotal, $pct);
+            if ($cu === null) {
+                $pendentes++;
+                $porItem[(int) $it['id']] = null;
+                continue;
+            }
+            $ci = Dec::lineTotal($q, $cu, 4);
+            $custo += $ci;
+            $receitaConhecida += $itTotal;
+            $porItem[(int) $it['id']] = ['custo' => $ci, 'margem' => $itTotal > 0 ? Dec::mulDiv($itTotal - $ci, 1_000_000, $itTotal) : null];
+        }
+        if ($faturada) {
+            $comissao = Dec::cents((string) $v['comissao_valor']);
+        }
+        $impostos = $faturada ? Dec::cents((string) $v['impostos']) : Dec::percentOf($total, Dec::e4(Settings::get('vendas_aliquota_impostos', '0')));
+        $lucro = $total - $impostos - $custo - $comissao;
+        return [
+            'faturada' => $faturada, 'custo' => $custo, 'impostos' => $impostos, 'comissao' => $comissao, 'pendentes' => $pendentes,
+            'lucro' => $pendentes ? null : $lucro, 'margem' => !$pendentes && $total > 0 ? Dec::mulDiv($lucro, 1_000_000, $total) : null,
+            'margem_conhecida' => $receitaConhecida > 0 ? Dec::mulDiv($receitaConhecida - $custo, 1_000_000, $receitaConhecida) : null,
+            'itens' => $porItem,
+        ];
+    }
+
+    /** Soma dias úteis (sem sábados, domingos e feriados nacionais) a uma data. */
+    public static function adicionarDiasUteis(string $data, int $dias): string
+    {
+        $d = new \DateTimeImmutable(substr($data, 0, 10));
+        for ($n = 0; $n < max(0, $dias);) {
+            $d = $d->modify('+1 day');
+            if ((int) $d->format('N') < 6 && !isset(self::feriados((int) $d->format('Y'))[$d->format('Y-m-d')])) {
+                $n++;
+            }
+        }
+        return $d->format('Y-m-d');
+    }
+
+    /**
+     * Feriados nacionais (data => nome), incluindo Carnaval e Corpus Christi, em que a indústria costuma parar.
+     * @return array<string,string>
+     */
+    public static function feriados(int $ano): array
+    {
+        static $cache = [];
+        if (isset($cache[$ano])) {
+            return $cache[$ano];
+        }
+        // Páscoa pelo algoritmo de Meeus/Jones/Butcher (aritmética inteira).
+        $a = $ano % 19;
+        $b = intdiv($ano, 100);
+        $c = $ano % 100;
+        $h = (19 * $a + $b - intdiv($b, 4) - intdiv($b - intdiv($b + 8, 25) + 1, 3) + 15) % 30;
+        $l = (32 + 2 * ($b % 4) + 2 * intdiv($c, 4) - $h - $c % 4) % 7;
+        $m = intdiv($a + 11 * $h + 22 * $l, 451);
+        $pascoa = new \DateTimeImmutable(sprintf('%04d-%02d-%02d', $ano, intdiv($h + $l - 7 * $m + 114, 31), ($h + $l - 7 * $m + 114) % 31 + 1));
+        $f = [];
+        foreach (['01-01' => 'Confraternização universal', '04-21' => 'Tiradentes', '05-01' => 'Dia do Trabalho', '09-07' => 'Independência',
+            '10-12' => 'Nossa Senhora Aparecida', '11-02' => 'Finados', '11-15' => 'Proclamação da República', '11-20' => 'Consciência Negra',
+            '12-25' => 'Natal'] as $md => $nome) {
+            $f["$ano-$md"] = $nome;
+        }
+        foreach ([-48 => 'Carnaval', -47 => 'Carnaval', -2 => 'Sexta-feira Santa', 60 => 'Corpus Christi'] as $off => $nome) {
+            $f[$pascoa->modify(($off >= 0 ? '+' : '') . $off . ' days')->format('Y-m-d')] = $nome;
+        }
+        return $cache[$ano] = $f;
+    }
+
+    /** Gatilhos dos marcos de pagamento (cronograma de projetos sob encomenda). */
+    public const GATILHOS = ['PEDIDO' => 'Na aprovação do pedido', 'TRY_OUT' => 'No try-out', 'ENTREGA' => 'Na entrega', 'DATA' => 'Em data definida'];
+
+    /**
+     * Valida e completa o cronograma de pagamento: percentuais (soma 100%) viram valores exatos;
+     * sem percentuais, a soma dos valores precisa fechar com o total. Vencimento vazio segue o gatilho
+     * (pedido = emissão; try-out e entrega = previsão de entrega).
+     * @param list<array<string,mixed>> $entrada linhas {descricao?, gatilho?, percentual?, valor?, forma_pagamento_id, vencimento?}
+     * @return array{linhas:list<array<string,mixed>>,erros:array<string,string>,soma:int}
+     */
+    public static function planoPagamento(array $entrada, int $total, string $emissao, ?string $previsao, bool $tolerante = false): array
+    {
+        $erros = [];
+        $linhas = [];
+        foreach (array_values($entrada) as $i => $p) {
+            if (!is_array($p)) {
+                continue;
+            }
+            $k = "parcelas.$i.";
+            $forma = (int) ($p['forma_pagamento_id'] ?? 0);
+            $pctIn = trim((string) ($p['percentual'] ?? ''));
+            $valIn = $p['valor'] ?? null;
+            if ($forma <= 0 && $pctIn === '' && ($valIn === null || $valIn === '' || $valIn === 0)) {
+                continue;
+            }
+            $n = count($linhas) + 1;
+            $gat = in_array($p['gatilho'] ?? null, array_keys(self::GATILHOS), true) ? (string) $p['gatilho'] : null;
+            if ($forma <= 0 || !DB::val('SELECT 1 FROM formas_pagamento WHERE id = ? AND ativo = 1', [$forma])) {
+                $erros[$k . 'forma_pagamento_id'] = sprintf('Parcela %d: escolha a forma de pagamento.', $n);
+            }
+            $pct = null;
+            if ($pctIn !== '') {
+                $pct = Dec::parse($pctIn, 4);
+                if ($pct === null || $pct <= 0 || $pct > 1_000_000) {
+                    $erros[$k . 'percentual'] = sprintf('Parcela %d: percentual inválido (entre 0,01%% e 100%%).', $n);
+                    $pct = null;
+                }
+            }
+            $valor = is_int($valIn) ? $valIn : (($valIn !== null && trim((string) $valIn) !== '') ? Dec::parse((string) $valIn, 2) : null);
+            if ($valor !== null && $valor <= 0) {
+                $valor = null;
+            }
+            if ($pct === null && $valor === null && !isset($erros[$k . 'percentual'])) {
+                $erros[$k . 'valor'] = sprintf('Parcela %d: informe o percentual ou o valor.', $n);
+            }
+            $venc = trim((string) ($p['vencimento'] ?? ''));
+            if ($venc !== '') {
+                $venc = self::dataOuNull($venc);
+                if ($venc === null) {
+                    $erros[$k . 'vencimento'] = sprintf('Parcela %d: data inválida.', $n);
+                } elseif ($venc < $emissao) {
+                    $erros[$k . 'vencimento'] = sprintf('Parcela %d: vencimento anterior à emissão (%s).', $n, date('d/m/Y', (int) strtotime($emissao)));
+                }
+            } else {
+                $venc = match ($gat) {
+                    'PEDIDO' => $emissao,
+                    'TRY_OUT', 'ENTREGA' => $previsao ?? $emissao,
+                    'DATA' => null,
+                    default => date('Y-m-d'),
+                };
+                if ($venc === null) {
+                    $erros[$k . 'vencimento'] = sprintf('Parcela %d: informe a data de vencimento.', $n);
+                }
+            }
+            $linhas[] = [
+                'numero' => $n, 'descricao' => mb_substr(trim((string) ($p['descricao'] ?? '')), 0, 120) ?: ($gat !== null ? self::GATILHOS[$gat] : null),
+                'gatilho' => $gat, 'percentual' => $pct, 'valor' => $valor, 'forma_pagamento_id' => $forma, 'vencimento' => $venc,
+            ];
+        }
+        $soma = 0;
+        if ($linhas) {
+            $todosPct = !in_array(null, array_column($linhas, 'percentual'), true);
+            if ($todosPct) {
+                $somaPct = array_sum(array_column($linhas, 'percentual'));
+                if ($somaPct !== 1_000_000) {
+                    $erros['parcelas'] = sprintf('Os percentuais do cronograma somam %s%%; devem somar 100%%.', Dec::format($somaPct, 4, 0, 2));
+                } elseif ($total > 0) {
+                    foreach (Dec::allocate($total, array_column($linhas, 'percentual')) as $j => $v) {
+                        $linhas[$j]['valor'] = $v;
+                    }
+                }
+            } else {
+                foreach ($linhas as $j => $l) {
+                    if ($l['valor'] === null && $l['percentual'] !== null) {
+                        $linhas[$j]['valor'] = Dec::percentOf($total, $l['percentual']);
+                    }
+                }
+            }
+            $soma = array_sum(array_map(static fn (array $l): int => (int) $l['valor'], $linhas));
+            if (!isset($erros['parcelas']) && $soma !== $total && !array_filter(array_keys($erros), static fn (string $e): bool => str_ends_with($e, '.valor'))) {
+                $erros['parcelas'] = sprintf('A soma das parcelas (R$ %s) difere do total (R$ %s).', Dec::format($soma, 2), Dec::format($total, 2));
+            }
+        }
+        if ($erros && !$tolerante) {
+            throw self::erroValidacao($erros);
+        }
+        return ['linhas' => $linhas, 'erros' => $erros, 'soma' => $soma];
+    }
+
+    /**
+     * Apura itens e totais sem lançar exceção: devolve [cálculo, erros por campo].
+     * @param array<string,mixed> $d
+     * @return array{0:array<string,mixed>,1:array<string,string>}
+     */
+    private static function apurar(array $d): array
+    {
         $tabela = isset($d['tabela_preco_id']) && (int) $d['tabela_preco_id'] > 0 ? (int) $d['tabela_preco_id'] : null;
-        $data = (string) ($d['data_emissao'] ?? date('Y-m-d'));
+        $data = self::dataOuNull((string) ($d['data_emissao'] ?? '')) ?? date('Y-m-d');
+        $erros = [];
         $itens = [];
         $subtotal = 0;
         $descItens = 0;
+        $prazoMax = null;
         foreach (array_values((array) ($d['itens'] ?? [])) as $i => $it) {
+            if (!is_array($it)) {
+                continue;
+            }
             $pid = (int) ($it['produto_id'] ?? 0);
             if ($pid <= 0) {
                 continue;
             }
-            $p = DB::one('SELECT * FROM produtos WHERE id = ?', [$pid]);
+            $k = "itens.$i.";
+            $n = $i + 1;
+            $p = DB::one('SELECT p.*, COALESCE(u.fracionavel, 1) AS fracionavel FROM produtos p LEFT JOIN unidades_medida u ON u.sigla = p.unidade WHERE p.id = ?', [$pid]);
             if (!$p) {
-                throw ValidationException::one('itens', sprintf('Item %d: produto não encontrado.', $i + 1));
+                $erros[$k . 'produto_id'] = sprintf('Item %d: produto não encontrado.', $n);
+                continue;
             }
             if (!(int) $p['ativo']) {
-                throw ValidationException::one('itens', sprintf('Item %d: o produto "%s" está inativo.', $i + 1, $p['nome']));
+                $erros[$k . 'produto_id'] = sprintf('Item %d: o produto "%s" está inativo.', $n, $p['nome']);
+                continue;
             }
-            $qtd = is_int($it['quantidade'] ?? null) ? (int) $it['quantidade'] : (Dec::parse((string) ($it['quantidade'] ?? ''), 3) ?? 0);
+            $qIn = $it['quantidade'] ?? null;
+            $qtd = is_int($qIn) ? $qIn : (Dec::parse((string) ($qIn ?? ''), 3) ?? 0);
             if ($qtd <= 0) {
-                throw ValidationException::one('itens', sprintf('Item %d (%s): informe a quantidade.', $i + 1, $p['nome']));
+                $erros[$k . 'quantidade'] = sprintf('Item %d (%s): informe a quantidade.', $n, $p['codigo']);
+                continue;
+            }
+            if (!(int) $p['fracionavel'] && $qtd % 1000 !== 0) {
+                $erros[$k . 'quantidade'] = sprintf('Item %d (%s): a unidade %s não aceita fração.', $n, $p['codigo'], $p['unidade']);
+                continue;
             }
             $precoIn = $it['preco_unitario'] ?? null;
-            $preco = is_int($precoIn) ? $precoIn : (($precoIn !== null && $precoIn !== '') ? Dec::parse((string) $precoIn, 2) : null);
+            $preco = null;
+            if (is_int($precoIn)) {
+                $preco = $precoIn;
+            } elseif ($precoIn !== null && trim((string) $precoIn) !== '') {
+                $preco = Dec::parse((string) $precoIn, 2);
+                if ($preco === null) {
+                    $erros[$k . 'preco_unitario'] = sprintf('Item %d (%s): preço inválido.', $n, $p['codigo']);
+                    continue;
+                }
+            }
             $preco ??= Precos::preco($p, $tabela, $data);
             if ($preco < 0) {
-                throw ValidationException::one('itens', sprintf('Item %d: preço inválido.', $i + 1));
+                $erros[$k . 'preco_unitario'] = sprintf('Item %d (%s): preço inválido.', $n, $p['codigo']);
+                continue;
             }
             $bruto = Dec::lineTotal($qtd, $preco);
             $dv = $it['desconto_valor'] ?? null;
             $dp = $it['desconto_percentual'] ?? null;
-            $dv = is_int($dv) ? $dv : (($dv !== null && $dv !== '') ? (Dec::parse((string) $dv, 2) ?? 0) : 0);
-            $dp = is_int($dp) ? $dp : (($dp !== null && $dp !== '') ? (Dec::parse((string) $dp, 4) ?? 0) : 0);
-            if ($dp < 0 || $dp > 1_000_000 || $dv < 0) {
-                throw ValidationException::one('itens', sprintf('Item %d: desconto inválido.', $i + 1));
+            $dv = is_int($dv) ? $dv : (($dv !== null && trim((string) $dv) !== '') ? Dec::parse((string) $dv, 2) : 0);
+            $dp = is_int($dp) ? $dp : (($dp !== null && trim((string) $dp) !== '') ? Dec::parse((string) $dp, 4) : 0);
+            if ($dv === null || $dp === null || $dp < 0 || $dp > 1_000_000 || $dv < 0 || $dv > $bruto) {
+                $erros[$k . 'desconto'] = sprintf('Item %d (%s): desconto inválido (de 0 a 100%% do valor do item).', $n, $p['codigo']);
+                continue;
             }
             if ($dv > 0) {
-                $desc = min($dv, $bruto);
+                $desc = $dv;
                 $dp = $bruto > 0 ? Dec::mulDiv($desc, 1_000_000, $bruto) : 0;
             } else {
                 $desc = Dec::percentOf($bruto, $dp);
             }
-            $total = $bruto - $desc;
+            $prazo = null;
+            $pzIn = trim((string) ($it['prazo_dias_uteis'] ?? ''));
+            if ($pzIn !== '') {
+                if (!ctype_digit($pzIn) || (int) $pzIn > 720) {
+                    $erros[$k . 'prazo_dias_uteis'] = sprintf('Item %d (%s): prazo em dias úteis (0 a 720).', $n, $p['codigo']);
+                    continue;
+                }
+                $prazo = (int) $pzIn;
+                $prazoMax = max($prazoMax ?? 0, $prazo);
+            }
+            $esp = trim(str_replace("\r\n", "\n", (string) ($it['especificacao'] ?? '')));
             $itens[] = [
+                'indice' => $i,
+                'item_id' => isset($it['id']) && (int) $it['id'] > 0 ? (int) $it['id'] : null,
                 'produto_id' => $pid,
                 'produto' => $p,
                 'descricao' => mb_substr(trim((string) ($it['descricao'] ?? '')) ?: (string) $p['nome'], 0, 160),
+                'especificacao' => $esp !== '' ? mb_substr($esp, 0, 5000) : null,
+                'prazo_dias_uteis' => $prazo,
                 'unidade' => (string) $p['unidade'],
                 'quantidade' => $qtd,
                 'preco_unitario' => $preco,
                 'desconto_percentual' => $dp,
                 'desconto_valor' => $desc,
                 'bruto' => $bruto,
-                'total' => $total,
+                'total' => $bruto - $desc,
             ];
             $subtotal += $bruto;
             $descItens += $desc;
         }
         $liquidoItens = $subtotal - $descItens;
-        $descIn = $d['desconto'] ?? null;
-        $descPctIn = $d['desconto_percentual'] ?? null;
-        $desconto = is_int($descIn) ? $descIn : (($descIn !== null && $descIn !== '') ? (Dec::parse((string) $descIn, 2) ?? 0) : 0);
-        $descPct = is_int($descPctIn) ? $descPctIn : (($descPctIn !== null && $descPctIn !== '') ? (Dec::parse((string) $descPctIn, 4) ?? 0) : 0);
+        $num = static function (string $campo, int $escala, string $rotulo) use ($d, &$erros): int {
+            $v = $d[$campo] ?? null;
+            if (is_int($v)) {
+                return $v;
+            }
+            if ($v === null || trim((string) $v) === '') {
+                return 0;
+            }
+            $n = Dec::parse((string) $v, $escala);
+            if ($n === null || $n < 0) {
+                $erros[$campo] = $rotulo . ' inválido.';
+                return 0;
+            }
+            return $n;
+        };
+        $desconto = $num('desconto', 2, 'Desconto');
+        $descPct = $num('desconto_percentual', 4, 'Percentual de desconto');
         if ($desconto <= 0 && $descPct > 0) {
             $desconto = Dec::percentOf($liquidoItens, min($descPct, 1_000_000));
         }
         $desconto = max(0, min($desconto, $liquidoItens));
-        $frete = self::cents($d['frete'] ?? 0);
-        $outras = self::cents($d['outras_despesas'] ?? 0);
-        if ($frete < 0 || $outras < 0) {
-            throw ValidationException::one('frete', 'Frete e outras despesas não podem ser negativos.');
-        }
-        $total = $liquidoItens - $desconto + $frete + $outras;
+        $frete = $num('frete', 2, 'Frete');
+        $outras = $num('outras_despesas', 2, 'Valor de outras despesas');
         $descTotal = $descItens + $desconto;
-        return [
+        return [[
             'itens' => $itens,
             'subtotal' => $subtotal,
             'desconto_itens' => $descItens,
             'desconto' => $desconto,
             'frete' => $frete,
             'outras_despesas' => $outras,
-            'total' => $total,
+            'total' => $liquidoItens - $desconto + $frete + $outras,
             'desconto_total_pct' => $subtotal > 0 ? Dec::mulDiv($descTotal, 1_000_000, $subtotal) : 0,
-        ];
+            'prazo_dias_uteis' => $prazoMax,
+            'tabela_preco_id' => $tabela,
+            'data' => $data,
+        ], $erros];
+    }
+
+    /** @param array<string,string> $erros */
+    private static function erroValidacao(array $erros): ValidationException
+    {
+        $primeiro = (string) reset($erros);
+        foreach ($erros as $k => $msg) {
+            if (str_starts_with((string) $k, 'itens.') && !isset($erros['itens'])) {
+                $erros['itens'] = $msg;
+            }
+        }
+        $outros = count(array_filter(array_keys($erros), static fn ($k): bool => $k !== 'itens')) - 1;
+        return new ValidationException($erros, $primeiro . ($outros > 0 ? sprintf(' (e mais %d %s)', $outros, $outros === 1 ? 'erro' : 'erros') : ''));
+    }
+
+    private static function dataOuNull(string $v): ?string
+    {
+        try {
+            return trim($v) === '' ? null : self::data($v, '_');
+        } catch (ValidationException) {
+            return null;
+        }
     }
 
     /**
@@ -153,42 +552,76 @@ final class Vendas
             }
             self::checarDesconto($calc);
 
+            $erros = [];
             $cliente = isset($d['cliente_id']) && (int) $d['cliente_id'] > 0 ? (int) $d['cliente_id'] : null;
             if ($cliente !== null) {
                 $c = DB::one('SELECT id, ativo, nome FROM parceiros WHERE id = ?', [$cliente]);
                 if (!$c) {
-                    throw ValidationException::one('cliente_id', 'Cliente não encontrado.');
-                }
-                if (!(int) $c['ativo']) {
-                    throw ValidationException::one('cliente_id', 'O cliente "' . $c['nome'] . '" está inativo.');
+                    $erros['cliente_id'] = 'Cliente não encontrado.';
+                } elseif (!(int) $c['ativo'] && (int) ($atual['cliente_id'] ?? 0) !== $cliente) {
+                    $erros['cliente_id'] = 'O cliente "' . $c['nome'] . '" está inativo.';
                 }
             }
             $tipo = in_array($d['tipo'] ?? null, ['ORCAMENTO', 'PEDIDO', 'PDV'], true) ? (string) $d['tipo'] : 'ORCAMENTO';
-            $deposito = isset($d['deposito_id']) && (int) $d['deposito_id'] > 0 ? (int) $d['deposito_id'] : Estoque::depositoPadrao($empresaId);
+            $deposito = isset($d['deposito_id']) && (int) $d['deposito_id'] > 0 ? (int) $d['deposito_id'] : ($atual ? (int) $atual['deposito_id'] : Estoque::depositoPadrao($empresaId));
             if ((int) DB::val('SELECT empresa_id FROM depositos WHERE id = ?', [$deposito]) !== $empresaId) {
-                throw ValidationException::one('deposito_id', 'Depósito inválido para esta empresa.');
+                $erros['deposito_id'] = 'Depósito inválido para esta empresa.';
+            }
+            $tabela = isset($d['tabela_preco_id']) && (int) $d['tabela_preco_id'] > 0 ? (int) $d['tabela_preco_id'] : null;
+            if ($tabela !== null && !DB::val('SELECT 1 FROM tabelas_preco WHERE id = ?', [$tabela])) {
+                $erros['tabela_preco_id'] = 'Tabela de preço não encontrada.';
             }
             $vendedor = isset($d['vendedor_id']) && (int) $d['vendedor_id'] > 0 ? (int) $d['vendedor_id'] : ($atual['vendedor_id'] ?? Auth::id());
             if (!Auth::can('vendas.todas') && !Auth::sistema() && $vendedor !== Auth::id() && ($atual === null || (int) $atual['vendedor_id'] !== $vendedor)) {
                 $vendedor = Auth::id();
             }
+            if ($vendedor !== null && $vendedor !== (int) ($atual['vendedor_id'] ?? 0) && !DB::val('SELECT 1 FROM usuarios WHERE id = ? AND ativo = 1', [$vendedor])) {
+                $erros['vendedor_id'] = 'Vendedor inválido ou inativo.';
+            }
             $emissao = self::data((string) ($d['data_emissao'] ?? ($atual['data_emissao'] ?? date('Y-m-d'))), 'data_emissao');
-            $validade = !empty($d['validade']) ? self::data((string) $d['validade'], 'validade')
-                : ($atual['validade'] ?? date('Y-m-d', (int) strtotime($emissao . ' +' . max(1, Settings::int('vendas_validade_orcamento_dias', 15)) . ' days')));
+            $validade = $atual['validade'] ?? date('Y-m-d', (int) strtotime($emissao . ' +' . max(1, Settings::int('vendas_validade_orcamento_dias', 15)) . ' days'));
+            if (!empty($d['validade'])) {
+                $validade = self::dataOuNull((string) $d['validade']);
+                if ($validade === null || $validade < $emissao) {
+                    $erros['validade'] = $validade === null ? 'Data inválida.' : 'A validade não pode ser anterior à emissão.';
+                }
+            }
+            // Prazo em dias úteis: a previsão conta a partir da aprovação do pedido (ou da emissão, enquanto proposta).
+            $prazo = $calc['prazo_dias_uteis'];
+            $base = !empty($atual['aprovado_em']) ? substr((string) $atual['aprovado_em'], 0, 10) : ($atual === null && $tipo !== 'ORCAMENTO' ? date('Y-m-d') : $emissao);
+            $previsao = $prazo ? self::adicionarDiasUteis($base, $prazo) : null;
+            if (!empty($d['previsao_entrega'])) {
+                $previsao = self::dataOuNull((string) $d['previsao_entrega']);
+                if ($previsao === null || $previsao < $emissao) {
+                    $erros['previsao_entrega'] = $previsao === null ? 'Data inválida.' : 'A previsão de entrega não pode ser anterior à emissão.';
+                }
+            }
+            $plano = [];
+            if (!empty($d['parcelas']) && is_array($d['parcelas'])) {
+                $r = self::planoPagamento($d['parcelas'], $calc['total'], $emissao, $previsao, true);
+                $erros += $r['erros'];
+                $plano = $r['linhas'];
+            }
+            $ref = mb_substr(trim((string) ($d['referencia_cliente'] ?? ($atual['referencia_cliente'] ?? ''))), 0, 60);
+            if ($erros) {
+                throw self::erroValidacao($erros);
+            }
             $cab = [
                 'empresa_id' => $empresaId,
                 'tipo' => $atual['tipo'] ?? $tipo,
                 'cliente_id' => $cliente,
-                'cliente_nome' => $cliente === null ? (trim((string) ($d['cliente_nome'] ?? '')) ?: null) : null,
+                'cliente_nome' => $cliente === null ? (mb_substr(trim((string) ($d['cliente_nome'] ?? '')), 0, 160) ?: null) : null,
                 'cliente_documento' => isset($d['cliente_documento']) && preg_replace('/\D/', '', (string) $d['cliente_documento']) !== '' ? substr((string) preg_replace('/\D/', '', (string) $d['cliente_documento']), 0, 14) : null,
+                'referencia_cliente' => $ref !== '' ? $ref : null,
                 'vendedor_id' => $vendedor,
                 'deposito_id' => $deposito,
-                'tabela_preco_id' => isset($d['tabela_preco_id']) && (int) $d['tabela_preco_id'] > 0 ? (int) $d['tabela_preco_id'] : null,
+                'tabela_preco_id' => $tabela,
                 'oportunidade_id' => isset($d['oportunidade_id']) && (int) $d['oportunidade_id'] > 0 ? (int) $d['oportunidade_id'] : ($atual['oportunidade_id'] ?? null),
                 'caixa_id' => isset($d['caixa_id']) && (int) $d['caixa_id'] > 0 ? (int) $d['caixa_id'] : ($atual['caixa_id'] ?? null),
                 'data_emissao' => $emissao,
                 'validade' => $validade,
-                'previsao_entrega' => !empty($d['previsao_entrega']) ? self::data((string) $d['previsao_entrega'], 'previsao_entrega') : null,
+                'previsao_entrega' => $previsao,
+                'prazo_dias_uteis' => $prazo,
                 'subtotal' => Dec::money($calc['subtotal']),
                 'desconto_itens' => Dec::money($calc['desconto_itens']),
                 'desconto' => Dec::money($calc['desconto']),
@@ -204,6 +637,7 @@ final class Vendas
             if ($atual === null) {
                 $cab['numero'] = Numeracao::proximo('VENDA', $empresaId);
                 $cab['status'] = $tipo === 'ORCAMENTO' ? 'ORCAMENTO' : 'APROVADO';
+                $cab['aprovado_em'] = $cab['status'] === 'APROVADO' ? DB::now() : null;
                 $cab['token_publico'] = bin2hex(random_bytes(16));
                 $cab['criado_por'] = Auth::id();
                 $id = DB::insert('vendas', $cab);
@@ -214,20 +648,12 @@ final class Vendas
                 $cab['atualizado_por'] = Auth::id();
                 $cab['versao'] = (int) $atual['versao'] + 1;
                 DB::update('vendas', $cab, 'id = ?', [$id]);
-                DB::exec('DELETE FROM vendas_itens WHERE venda_id = ?', [$id]);
                 DB::exec('DELETE FROM vendas_parcelas WHERE venda_id = ? AND lancamento_id IS NULL', [$id]);
                 $acao = 'EDITAR';
             }
-            foreach ($calc['itens'] as $ordem => $it) {
-                DB::insert('vendas_itens', [
-                    'venda_id' => $id, 'ordem' => $ordem, 'produto_id' => $it['produto_id'], 'descricao' => $it['descricao'],
-                    'unidade' => $it['unidade'], 'quantidade' => Dec::qty($it['quantidade']), 'preco_unitario' => Dec::money($it['preco_unitario']),
-                    'desconto_percentual' => Dec::fromE4($it['desconto_percentual']), 'desconto_valor' => Dec::money($it['desconto_valor']),
-                    'total' => Dec::money($it['total']),
-                ]);
-            }
-            if (!empty($d['parcelas']) && is_array($d['parcelas'])) {
-                self::gravarPlano($id, $d['parcelas'], $calc['total']);
+            self::gravarItens($id, $calc['itens'], $atual !== null);
+            if ($plano) {
+                self::gravarPlano($id, $plano);
             }
             $venda = self::travar($id);
             if ($venda['status'] === 'APROVADO') {
@@ -245,9 +671,10 @@ final class Vendas
             if ($v['status'] !== 'ORCAMENTO') {
                 throw ValidationException::one('status', 'Somente orçamentos podem ser aprovados.');
             }
-            DB::update('vendas', ['status' => 'APROVADO', 'atualizado_em' => DB::now(), 'atualizado_por' => Auth::id(), 'versao' => (int) $v['versao'] + 1], 'id = ?', [$id]);
+            $prev = self::previsaoNaAprovacao($v);
+            DB::update('vendas', ['status' => 'APROVADO', 'aprovado_em' => DB::now(), 'previsao_entrega' => $prev, 'atualizado_em' => DB::now(), 'atualizado_por' => Auth::id(), 'versao' => (int) $v['versao'] + 1], 'id = ?', [$id]);
             self::reservar(self::travar($id));
-            Audit::record('vendas', $id, 'APROVAR', ['status' => 'ORCAMENTO'], ['status' => 'APROVADO'], null, (int) $v['empresa_id']);
+            Audit::record('vendas', $id, 'APROVAR', ['status' => 'ORCAMENTO', 'previsao_entrega' => $v['previsao_entrega']], ['status' => 'APROVADO', 'previsao_entrega' => $prev], null, (int) $v['empresa_id']);
             self::avancarOportunidade($v, 'GANHA');
         });
     }
@@ -275,7 +702,7 @@ final class Vendas
             }
             DB::update('vendas', [
                 'status' => 'APROVADO', 'aprovado_cliente_em' => DB::now(), 'aprovado_cliente_ip' => mb_substr($ip, 0, 45),
-                'versao' => (int) $v['versao'] + 1,
+                'aprovado_em' => DB::now(), 'previsao_entrega' => self::previsaoNaAprovacao($v), 'versao' => (int) $v['versao'] + 1,
             ], 'id = ?', [(int) $v['id']]);
             self::reservar(DB::one('SELECT * FROM vendas WHERE id = ?', [(int) $v['id']]));
             Audit::record('vendas', (int) $v['id'], 'APROVAR_CLIENTE', ['status' => 'ORCAMENTO'], ['status' => 'APROVADO', 'aprovado_por_nome' => mb_substr($nome, 0, 120)], 'Aprovado pelo cliente no link público', (int) $v['empresa_id']);
@@ -539,14 +966,25 @@ final class Vendas
         if (!$v) {
             throw new HttpException(404, 'Venda não encontrada.');
         }
-        $itens = DB::all('SELECT produto_id, descricao, quantidade, desconto_percentual FROM vendas_itens WHERE venda_id = ? ORDER BY ordem, id', [$id]);
+        if (!self::podeVer($v)) {
+            throw new HttpException(403, 'Você não tem acesso a esta venda.');
+        }
+        $itens = DB::all('SELECT produto_id, descricao, especificacao, prazo_dias_uteis, quantidade, desconto_percentual FROM vendas_itens WHERE venda_id = ? ORDER BY ordem, id', [$id]);
+        // Marcos em percentual são copiados (os valores e as datas são recalculados para a nova proposta).
+        $marcos = DB::all('SELECT descricao, gatilho, percentual, forma_pagamento_id FROM vendas_parcelas WHERE venda_id = ? AND percentual IS NOT NULL ORDER BY numero', [$id]);
         return self::salvar(null, [
             'tipo' => 'ORCAMENTO', 'cliente_id' => $v['cliente_id'], 'cliente_nome' => $v['cliente_nome'], 'tabela_preco_id' => $v['tabela_preco_id'],
             'deposito_id' => $v['deposito_id'], 'condicao_pagamento' => $v['condicao_pagamento'], 'observacoes' => $v['observacoes'],
+            'referencia_cliente' => $v['referencia_cliente'],
             'itens' => array_map(static fn (array $i): array => [
-                'produto_id' => (int) $i['produto_id'], 'descricao' => $i['descricao'],
+                'produto_id' => (int) $i['produto_id'], 'descricao' => $i['descricao'], 'especificacao' => $i['especificacao'],
+                'prazo_dias_uteis' => $i['prazo_dias_uteis'] !== null ? (string) $i['prazo_dias_uteis'] : '',
                 'quantidade' => Dec::milli((string) $i['quantidade']), 'desconto_percentual' => Dec::e4((string) $i['desconto_percentual']),
             ], $itens),
+            'parcelas' => array_map(static fn (array $m): array => [
+                'descricao' => $m['descricao'], 'gatilho' => $m['gatilho'] === 'DATA' ? null : $m['gatilho'], 'percentual' => Dec::format(Dec::e4((string) $m['percentual']), 4, 0),
+                'forma_pagamento_id' => (int) $m['forma_pagamento_id'],
+            ], array_values(array_filter($marcos, static fn (array $m): bool => $m['gatilho'] !== 'DATA'))),
         ]);
     }
 
@@ -622,40 +1060,106 @@ final class Vendas
         return $out;
     }
 
-    /** @param list<array<string,mixed>> $parcelas */
-    private static function gravarPlano(int $id, array $parcelas, int $total): void
+    /**
+     * Grava os itens. Na edição, atualiza as linhas existentes pelo id (as ordens de produção apontam para
+     * vendas_itens.id), insere as novas e remove as que saíram — exceto as vinculadas a uma OP.
+     * @param list<array<string,mixed>> $itens
+     */
+    private static function gravarItens(int $id, array $itens, bool $edicao): void
     {
-        $soma = 0;
-        $linhas = [];
-        foreach (array_values($parcelas) as $i => $p) {
-            $forma = (int) ($p['forma_pagamento_id'] ?? 0);
-            $valor = is_int($p['valor'] ?? null) ? (int) $p['valor'] : (Dec::parse((string) ($p['valor'] ?? ''), 2) ?? 0);
-            if ($forma <= 0 || $valor <= 0) {
-                continue;
+        $existentes = [];
+        if ($edicao) {
+            foreach (DB::all('SELECT id, produto_id, descricao FROM vendas_itens WHERE venda_id = ?', [$id]) as $r) {
+                $existentes[(int) $r['id']] = $r;
             }
-            $venc = !empty($p['vencimento']) ? self::data((string) $p['vencimento'], 'parcelas') : date('Y-m-d');
-            $linhas[] = ['venda_id' => $id, 'numero' => $i + 1, 'forma_pagamento_id' => $forma, 'vencimento' => $venc, 'valor' => Dec::money($valor)];
-            $soma += $valor;
         }
-        if ($linhas && $soma !== $total) {
-            throw ValidationException::one('parcelas', sprintf('A soma das parcelas (R$ %s) difere do total (R$ %s).', Dec::format($soma, 2), Dec::format($total, 2)));
+        $ops = $existentes ? self::ordensDosItens(array_keys($existentes)) : [];
+        $mantidos = [];
+        foreach ($itens as $ordem => $it) {
+            $linha = [
+                'ordem' => $ordem, 'produto_id' => $it['produto_id'], 'descricao' => $it['descricao'], 'especificacao' => $it['especificacao'],
+                'prazo_dias_uteis' => $it['prazo_dias_uteis'], 'unidade' => $it['unidade'], 'quantidade' => Dec::qty($it['quantidade']),
+                'preco_unitario' => Dec::money($it['preco_unitario']), 'desconto_percentual' => Dec::fromE4($it['desconto_percentual']),
+                'desconto_valor' => Dec::money($it['desconto_valor']), 'total' => Dec::money($it['total']),
+            ];
+            $iid = $it['item_id'];
+            if ($iid !== null && isset($existentes[$iid]) && !isset($mantidos[$iid])) {
+                if (isset($ops[$iid]) && (int) $existentes[$iid]['produto_id'] !== $it['produto_id']) {
+                    throw ValidationException::one('itens.' . $it['indice'] . '.produto_id', sprintf(
+                        'Item %d: já existe a OP nº %s para "%s"; o produto não pode ser trocado.', $it['indice'] + 1, $ops[$iid], $existentes[$iid]['descricao']
+                    ));
+                }
+                DB::update('vendas_itens', $linha, 'id = ? AND venda_id = ?', [$iid, $id]);
+                $mantidos[$iid] = true;
+            } else {
+                DB::insert('vendas_itens', ['venda_id' => $id] + $linha);
+            }
         }
-        foreach ($linhas as $l) {
-            DB::insert('vendas_parcelas', $l);
+        foreach (array_diff_key($existentes, $mantidos) as $iid => $r) {
+            if (isset($ops[$iid])) {
+                throw ValidationException::one('itens', sprintf(
+                    '"%s" tem a ordem de produção nº %s e não pode sair do pedido. Ajuste a quantidade ou cancele a OP antes.', $r['descricao'], $ops[$iid]
+                ));
+            }
+            DB::exec('DELETE FROM vendas_itens WHERE id = ? AND venda_id = ?', [$iid, $id]);
         }
     }
 
+    /**
+     * Ordens de produção ligadas aos itens (item => número da OP). Vazio enquanto o módulo de produção não estiver instalado.
+     * @param list<int> $itemIds
+     * @return array<int,string>
+     */
+    public static function ordensDosItens(array $itemIds): array
+    {
+        static $temProducao = null;
+        $temProducao ??= (bool) DB::val("SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'producao_ordens'");
+        if (!$temProducao || !$itemIds) {
+            return [];
+        }
+        $out = [];
+        foreach (DB::all('SELECT venda_item_id, numero FROM producao_ordens WHERE venda_item_id IN (' . DB::in($itemIds) . ') ORDER BY id', array_values($itemIds)) as $r) {
+            $out[(int) $r['venda_item_id']] = isset($out[(int) $r['venda_item_id']]) ? $out[(int) $r['venda_item_id']] . ', ' . $r['numero'] : (string) $r['numero'];
+        }
+        return $out;
+    }
+
+    /** @param list<array<string,mixed>> $linhas já validadas por planoPagamento() */
+    private static function gravarPlano(int $id, array $linhas): void
+    {
+        foreach ($linhas as $l) {
+            DB::insert('vendas_parcelas', [
+                'venda_id' => $id, 'numero' => $l['numero'], 'descricao' => $l['descricao'], 'gatilho' => $l['gatilho'],
+                'percentual' => $l['percentual'] !== null ? Dec::fromE4($l['percentual']) : null, 'forma_pagamento_id' => $l['forma_pagamento_id'],
+                'vencimento' => $l['vencimento'], 'valor' => Dec::money((int) $l['valor']),
+            ]);
+        }
+    }
+
+    /** Limite de desconto do usuário: vale para cada item e para o desconto total da venda. */
     private static function checarDesconto(array $calc): void
     {
         $max = Auth::descontoMaximoE4();
         if ($max === null || Auth::sistema()) {
             return;
         }
+        $erros = [];
+        foreach ($calc['itens'] as $it) {
+            if ($it['desconto_percentual'] > $max) {
+                $erros['itens.' . $it['indice'] . '.desconto'] = sprintf(
+                    'Item %d (%s): desconto de %s%% acima do seu limite (%s%%). Peça a um gerente para aplicar.',
+                    $it['indice'] + 1, $it['produto']['codigo'], Dec::format($it['desconto_percentual'], 4, 0, 2), Dec::format($max, 4, 0, 2)
+                );
+            }
+        }
         if ($calc['desconto_total_pct'] > $max) {
-            throw ValidationException::one('desconto', sprintf(
+            $erros['desconto'] = sprintf(
                 'Desconto de %s%% acima do seu limite (%s%%). Peça a um gerente para aplicar.',
                 Dec::format($calc['desconto_total_pct'], 4, 0, 2), Dec::format($max, 4, 0, 2)
-            ));
+            );
+        }
+        if ($erros) {
+            throw self::erroValidacao($erros);
         }
     }
 
@@ -712,7 +1216,18 @@ final class Vendas
 
     private static function resumoAuditoria(array $v): array
     {
-        return array_intersect_key($v, array_flip(['numero', 'status', 'cliente_id', 'vendedor_id', 'subtotal', 'desconto_itens', 'desconto', 'frete', 'total', 'validade']));
+        return array_intersect_key($v, array_flip(['numero', 'status', 'cliente_id', 'vendedor_id', 'subtotal', 'desconto_itens', 'desconto', 'frete', 'total', 'validade',
+            'previsao_entrega', 'prazo_dias_uteis', 'referencia_cliente', 'condicao_pagamento', 'tabela_preco_id']));
+    }
+
+    /** Na aprovação, a previsão automática (prazo em dias úteis contado da emissão) passa a contar da aprovação. */
+    private static function previsaoNaAprovacao(array $v): ?string
+    {
+        $prazo = (int) ($v['prazo_dias_uteis'] ?? 0);
+        if ($prazo > 0 && ($v['previsao_entrega'] === null || $v['previsao_entrega'] === self::adicionarDiasUteis((string) $v['data_emissao'], $prazo))) {
+            return self::adicionarDiasUteis(date('Y-m-d'), $prazo);
+        }
+        return $v['previsao_entrega'];
     }
 
     private static function cents(mixed $v): int
