@@ -92,6 +92,19 @@ function old(string $key, mixed $default = ''): mixed
     return Session::old($key, $default);
 }
 
+/** Estado de checkbox: o valor reenviado se o formulário voltou com erro; senão o valor salvo. */
+function old_checked(string $key, bool $default): bool
+{
+    return Session::hasOld() ? !empty(Session::old($key)) : $default;
+}
+
+/** Selo "Demonstração" para registros fictícios carregados na instalação. */
+function demo_badge(array|bool|int|null $row): string
+{
+    $is = is_array($row) ? !empty($row['demo']) : (bool) $row;
+    return $is ? '<span class="badge badge-purple" title="Registro fictício dos dados de demonstração">Demonstração</span>' : '';
+}
+
 function error_for(string $key): string
 {
     $errors = Session::errors();

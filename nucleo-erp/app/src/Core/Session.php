@@ -104,6 +104,12 @@ final class Session
         self::flash('_old', $input);
     }
 
+    /** Houve envio de formulário recusado (há valores antigos para repor)? */
+    public static function hasOld(): bool
+    {
+        return !empty(self::$flashNow['_old']);
+    }
+
     public static function old(string $key, mixed $default = ''): mixed
     {
         $old = self::$flashNow['_old'] ?? [];

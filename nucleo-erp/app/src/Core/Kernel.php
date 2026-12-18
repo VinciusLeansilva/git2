@@ -130,6 +130,25 @@ final class Kernel
 
     private static function errorResponse(Throwable $e, Request $req): Response
     {
+        // Formulário recusado por regra de negócio: volta à tela com os campos destacados e o que foi digitado.
+        if ($req->isPost() && !$req->wantsJson() && !str_starts_with($req->path, '/api/') && session_status() === PHP_SESSION_ACTIVE
+            && ($e instanceof ValidationException || ($e instanceof HttpException && in_array($e->status, [403, 404, 409], true)))) {
+            $errors = $e instanceof ValidationException && $e->errors ? $e->errors : [];
+            if ($errors) {
+                Session::flashErrors($errors);
+            }
+            $post = $req->post;
+            unset($post['_csrf'], $post['senha'], $post['senha_atual'], $post['senha_nova'], $post['senha_confirmacao']);
+            Session::flashInput($post);
+            Session::flash('message', ['type' => 'error', 'text' => $e->getMessage() !== '' ? $e->getMessage() : 'Verifique os campos destacados.']);
+            if ($e instanceof \Erp\Domain\OrcamentoExcedido) {
+                Session::flash('orcamento_excedido', ['alertas' => $e->alertas, 'payload' => $post]);
+            }
+            $ref = $req->referer();
+            $base = App::url();
+            $path = ($ref !== '' && $base !== '' && str_starts_with($ref, $base . '/')) ? substr($ref, strlen($base)) : '/';
+            return Response::redirectInternal($path, '/');
+        }
         $status = $e instanceof HttpException ? $e->status : 500;
         if ($e instanceof ValidationException) {
             $status = 422;

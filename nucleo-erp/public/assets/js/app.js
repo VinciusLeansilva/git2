@@ -424,12 +424,38 @@
     document.addEventListener('focusout', () => tip.classList.add('hidden'));
   }
 
+  /* ---------------- Campos condicionais ----------------
+   * data-show-if="campo=valor1|valor2" mostra o elemento só quando o campo (radio, select,
+   * checkbox ou input) do mesmo formulário tem um dos valores. "campo" sozinho = marcado/preenchido.
+   * Campos dentro de um bloco escondido ficam desabilitados para não irem no POST. */
+  function fieldValue(form, name) {
+    const els = $$('[name="' + name + '"]', form);
+    if (!els.length) return '';
+    const el = els[0];
+    if (el.type === 'radio') { const c = els.find((x) => x.checked); return c ? c.value : ''; }
+    if (el.type === 'checkbox') { const c = els.find((x) => x.type === 'checkbox'); return c && c.checked ? (c.value || '1') : ''; }
+    return el.value;
+  }
+  function applyConditionals(root = document) {
+    $$('[data-show-if]', root).forEach((el) => {
+      const form = el.closest('form') || document;
+      const [name, vals] = el.dataset.showIf.split('=');
+      const v = fieldValue(form, name.trim());
+      const show = vals === undefined ? v !== '' && v !== '0' : vals.split('|').includes(v);
+      el.hidden = !show;
+      // Ordem do documento: o bloco de fora já foi avaliado quando chegamos no de dentro.
+      const visible = show && !(el.parentElement && el.parentElement.closest('[data-show-if][hidden]'));
+      $$('input, select, textarea, button', el).forEach((f) => { if (f.dataset.keepDisabled === undefined) f.disabled = !visible; });
+    });
+  }
+
   /* ---------------- Inicialização ---------------- */
   function init(root = document) {
     $$('[data-mask]', root).forEach(bindMask);
     $$('[data-cep-lookup]', root).forEach(bindCep);
     $$('[data-cnpj-lookup]', root).forEach(bindCnpjLookup);
     $$('[data-autocomplete]', root).forEach(bindAutocomplete);
+    applyConditionals(root);
   }
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -468,6 +494,21 @@
       if (tp) { const f = document.getElementById(tp.dataset.togglePassword); if (f) { f.type = f.type === 'password' ? 'text' : 'password'; tp.setAttribute('aria-label', f.type === 'password' ? 'Mostrar senha' : 'Ocultar senha'); } }
     });
     $$('dialog.modal').forEach((dlg) => dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); }));
+
+    // Campos condicionais reagem a qualquer mudança
+    document.addEventListener('change', (e) => { const f = e.target.closest('form'); if (f && $('[data-show-if]', f)) applyConditionals(f); });
+
+    // Linhas clicáveis: <tr data-href="..."> (Ctrl/Cmd ou botão do meio abre em nova aba)
+    const rowNav = (e) => {
+      const tr = e.target.closest('tr[data-href]');
+      if (!tr || e.target.closest('a, button, input, select, textarea, label, summary, [data-no-row-link]')) return;
+      if (window.getSelection && String(window.getSelection()).length > 0) return;
+      if (e.type === 'auxclick' && e.button !== 1) return;
+      if (e.ctrlKey || e.metaKey || e.button === 1) { window.open(tr.dataset.href, '_blank', 'noopener'); return; }
+      window.location.href = tr.dataset.href;
+    };
+    document.addEventListener('click', rowNav);
+    document.addEventListener('auxclick', rowNav);
 
     // Filtros que se aplicam sozinhos
     $$('form[data-autosubmit]').forEach((form) => {
