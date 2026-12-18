@@ -24,6 +24,12 @@ final class Menu
                 ['rotulo' => 'CRM', 'url' => '/crm', 'icone' => 'kanban', 'perm' => 'crm.ver'],
                 ['rotulo' => 'Clientes', 'url' => '/cadastros/clientes', 'icone' => 'users', 'perm' => 'cadastros.ver'],
             ]],
+            ['grupo' => 'Produção', 'itens' => [
+                ['rotulo' => 'Ordens de produção', 'url' => '/producao', 'icone' => 'clipboard', 'perm' => 'producao.ver', 'ativo' => ['=/producao', '/producao/ordens']],
+                ['rotulo' => 'Programação e carga', 'url' => '/producao/programacao', 'icone' => 'calendar', 'perm' => 'producao.ver'],
+                ['rotulo' => 'Apontamentos', 'url' => '/producao/apontamentos', 'icone' => 'clock', 'perm' => ['producao.apontar', 'producao.ver']],
+                ['rotulo' => 'Máquinas e recursos', 'url' => '/producao/recursos', 'icone' => 'cog', 'perm' => 'producao.ver'],
+            ]],
             ['grupo' => 'Suprimentos', 'itens' => [
                 ['rotulo' => 'Produtos', 'url' => '/cadastros/produtos', 'icone' => 'box', 'perm' => 'cadastros.ver'],
                 ['rotulo' => 'Estoque', 'url' => '/estoque', 'icone' => 'layers', 'perm' => 'estoque.ver'],

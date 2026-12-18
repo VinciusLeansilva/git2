@@ -38,6 +38,12 @@ final class Perms
             'crm.ver' => 'Ver funil de oportunidades e atividades',
             'crm.editar' => 'Criar e mover oportunidades',
         ],
+        'Produção' => [
+            'producao.ver' => 'Consultar ordens de produção, programação e carga de máquinas',
+            'producao.editar' => 'Criar, programar e encerrar ordens de produção',
+            'producao.apontar' => 'Apontar horas de máquina e mão de obra e consumo de material',
+            'producao.custos' => 'Ver custo-hora dos recursos e custo real das ordens',
+        ],
         'Compras e estoque' => [
             'compras.ver' => 'Consultar pedidos de compra',
             'compras.criar' => 'Criar pedidos de compra',
@@ -94,7 +100,7 @@ final class Perms
             'permissoes' => [
                 'painel.ver', 'relatorios.ver', 'cadastros.ver', 'clientes.editar', 'fornecedores.editar', 'produtos.ver_custos',
                 'vendas.ver', 'vendas.todas', 'compras.ver', 'estoque.ver', 'financeiro.*', 'controladoria.*',
-                'fiscal.ver', 'patrimonio.*', 'crm.ver', 'admin.auditoria',
+                'fiscal.ver', 'patrimonio.*', 'crm.ver', 'admin.auditoria', 'producao.ver', 'producao.custos',
             ],
         ],
         'GESTOR_AREA' => [
@@ -102,7 +108,7 @@ final class Perms
             'descricao' => 'Acompanha e orça os centros de custo que gerencia.',
             'permissoes' => [
                 'painel.ver', 'relatorios.ver', 'cadastros.ver', 'controladoria.ver', 'controladoria.orcamento',
-                'financeiro.ver', 'compras.ver', 'compras.criar', 'estoque.ver', 'patrimonio.ver',
+                'financeiro.ver', 'compras.ver', 'compras.criar', 'estoque.ver', 'patrimonio.ver', 'producao.ver',
             ],
         ],
         'VISUALIZADOR' => [
@@ -111,6 +117,7 @@ final class Perms
             'permissoes' => [
                 'painel.ver', 'relatorios.ver', 'cadastros.ver', 'vendas.ver', 'vendas.todas', 'crm.ver', 'compras.ver',
                 'estoque.ver', 'financeiro.ver', 'controladoria.ver', 'controladoria.todos_centros', 'fiscal.ver', 'patrimonio.ver',
+                'producao.ver',
             ],
         ],
         'VENDEDOR' => [
@@ -136,6 +143,19 @@ final class Perms
             'permissoes' => [
                 'painel.ver', 'cadastros.ver', 'produtos.editar', 'estoque.*', 'compras.ver', 'compras.receber', 'vendas.ver', 'vendas.todas',
             ],
+        ],
+        'PRODUCAO' => [
+            'nome' => 'Encarregado de produção',
+            'descricao' => 'Ordens de produção, programação de máquinas, apontamentos, consumo de material e ferramentas.',
+            'permissoes' => [
+                'painel.ver', 'cadastros.ver', 'producao.*', 'estoque.ver', 'estoque.movimentar', 'compras.ver', 'compras.criar',
+                'vendas.ver', 'vendas.todas', 'patrimonio.*',
+            ],
+        ],
+        'OPERADOR' => [
+            'nome' => 'Operador de máquina',
+            'descricao' => 'Aponta horas e consumo nas ordens em que trabalha e retira ferramentas.',
+            'permissoes' => ['producao.ver', 'producao.apontar', 'patrimonio.ver'],
         ],
         'COMPRADOR' => [
             'nome' => 'Comprador',
