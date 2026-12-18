@@ -107,6 +107,11 @@ final class AuthController extends Controller
         if ($errors) {
             return $this->withErrors($req, $errors, '/instalar');
         }
+        // A carga opcional de demonstração (3 meses de operação) pode passar do limite padrão
+        // de 30 s em hospedagem compartilhada.
+        if ($req->bool('dados_exemplo')) {
+            @set_time_limit(300);
+        }
         $userId = Instalacao::executar([
             'empresa_nome' => $req->str('empresa_nome'),
             'empresa_cnpj' => $req->str('empresa_cnpj'),
