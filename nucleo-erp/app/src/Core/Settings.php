@@ -33,9 +33,9 @@ final class Settings
         // Fiscal (NF-e)
         'fiscal_ambiente' => '2',
         'fiscal_serie' => '1',
-        'fiscal_natureza_operacao' => 'Venda de mercadoria',
-        'fiscal_cfop_interno' => '5102',
-        'fiscal_cfop_interestadual' => '6102',
+        'fiscal_natureza_operacao' => 'Venda de produção do estabelecimento',
+        'fiscal_cfop_interno' => '5101',
+        'fiscal_cfop_interestadual' => '6101',
         'fiscal_certificado_arquivo' => '',
         'fiscal_certificado_senha' => '',
         'fiscal_certificado_validade' => '',

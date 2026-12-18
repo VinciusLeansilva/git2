@@ -78,7 +78,7 @@ return static function (Router $r): void {
     $r->get('/vendas', [VendasController::class, 'index'], ['perm' => 'vendas.ver']);
     $r->post('/vendas/{id:\d+}/faturar', [VendasController::class, 'faturar'], ['perm' => 'vendas.faturar']);
     $r->get('/api/produtos', [ProdutosController::class, 'buscar'], ['perm' => ['cadastros.ver', 'vendas.criar']]);
-    $r->get('/orcamento/{token:[a-f0-9]{40}}', [OrcamentoPublicoController::class, 'ver'], ['public' => true]);
+    $r->get('/orcamento/{token:[a-f0-9]{32}}', [OrcamentoPublicoController::class, 'ver'], ['public' => true]);
 };
 ```
 

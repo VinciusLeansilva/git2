@@ -19,7 +19,7 @@ final class Parceiros
     public const PAPEIS = ['cliente' => 'Cliente', 'fornecedor' => 'Fornecedor', 'transportadora' => 'Transportadora'];
     public const TIPOS_PESSOA = ['J' => 'Pessoa jurídica', 'F' => 'Pessoa física', 'E' => 'Estrangeiro'];
     public const IE_INDICADOR = [1 => 'Contribuinte do ICMS', 2 => 'Contribuinte isento', 9 => 'Não contribuinte'];
-    public const ORIGENS = ['Passou na loja', 'Indicação', 'Google', 'Instagram', 'WhatsApp', 'Site', 'Visita do vendedor', 'Feira/evento', 'Outro'];
+    public const ORIGENS = ['Indicação', 'Cliente da carteira', 'Feira/evento', 'Visita do vendedor', 'Prospecção ativa', 'LinkedIn', 'Google', 'Site', 'Instagram', 'WhatsApp', 'Passou na loja', 'Outro'];
 
     /**
      * Valida e normaliza o formulário. Lança ValidationException com todos os campos inválidos.

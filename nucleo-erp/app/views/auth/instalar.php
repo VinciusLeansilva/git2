@@ -1,4 +1,6 @@
-<?php /** @var \Erp\Core\View $this */ $this->layout('layouts/auth', ['title' => 'Instalação']); ?>
+<?php /** @var \Erp\Core\View $this */ $this->layout('layouts/auth', ['title' => 'Instalação']);
+// Valores sugeridos pela configuração do servidor (config.php → instalacao), fora do repositório.
+$sugestao = (array) \Erp\Core\App::config('instalacao', []); ?>
 <span class="badge badge-indigo mb-4">Primeiro acesso</span>
 <h1 class="text-2xl font-semibold tracking-tight">Configurar o sistema</h1>
 <p class="mt-1.5 text-sm text-ink-muted">Crie a empresa principal e o usuário administrador. O código de instalação foi entregue junto com o acesso ao servidor.</p>
@@ -13,19 +15,19 @@
   <div class="divider"></div>
   <div>
     <label class="label" for="empresa_nome">Nome da empresa <span class="req">*</span></label>
-    <input class="<?= e(field_class('empresa_nome')) ?>" id="empresa_nome" name="empresa_nome" value="<?= e(old('empresa_nome')) ?>" maxlength="120" required<?= field_aria('empresa_nome') ?>>
+    <input class="<?= e(field_class('empresa_nome')) ?>" id="empresa_nome" name="empresa_nome" value="<?= e(old('empresa_nome', (string) ($sugestao['empresa_nome'] ?? ''))) ?>" maxlength="120" required<?= field_aria('empresa_nome') ?>>
     <?= error_for('empresa_nome') ?>
   </div>
   <div>
     <label class="label" for="empresa_cnpj">CNPJ</label>
-    <input class="<?= e(field_class('empresa_cnpj')) ?>" id="empresa_cnpj" name="empresa_cnpj" value="<?= e(old('empresa_cnpj')) ?>" data-mask="cnpj" inputmode="numeric"<?= field_aria('empresa_cnpj') ?>>
+    <input class="<?= e(field_class('empresa_cnpj')) ?>" id="empresa_cnpj" name="empresa_cnpj" value="<?= e(old('empresa_cnpj', (string) ($sugestao['empresa_cnpj'] ?? ''))) ?>" data-mask="cnpj" inputmode="numeric"<?= field_aria('empresa_cnpj') ?>>
     <?= error_for('empresa_cnpj') ?>
     <p class="help">Pode ser preenchido depois, em Administração › Empresas.</p>
   </div>
   <div class="divider"></div>
   <div>
     <label class="label" for="nome">Seu nome <span class="req">*</span></label>
-    <input class="<?= e(field_class('nome')) ?>" id="nome" name="nome" value="<?= e(old('nome')) ?>" maxlength="120" autocomplete="name" required<?= field_aria('nome') ?>>
+    <input class="<?= e(field_class('nome')) ?>" id="nome" name="nome" value="<?= e(old('nome', (string) ($sugestao['responsavel'] ?? ''))) ?>" maxlength="120" autocomplete="name" required<?= field_aria('nome') ?>>
     <?= error_for('nome') ?>
   </div>
   <div>

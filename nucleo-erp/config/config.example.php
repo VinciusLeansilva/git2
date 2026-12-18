@@ -20,6 +20,12 @@ return [
         'transport' => '',                // vazio = configuração do sistema; 'log' = grava em storage/logs
         'from' => '',
     ],
+    // Opcional: sugestões que já aparecem preenchidas na tela de instalação.
+    'instalacao' => [
+        'empresa_nome' => '',
+        'empresa_cnpj' => '',
+        'responsavel' => '',
+    ],
     // SHA-256 do código de instalação (tela /instalar), exigido para criar o primeiro administrador.
     'setup_code_hash' => '',
 ];

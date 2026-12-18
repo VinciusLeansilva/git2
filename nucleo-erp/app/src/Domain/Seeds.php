@@ -15,12 +15,25 @@ use Erp\Platform\Numeracao;
 use Erp\Support\Dec;
 
 /**
- * Configuração inicial (plano de contas gerencial, centros de custo, contas, formas de
- * pagamento) e, opcionalmente, dados de demonstração — sempre marcados como demonstração e
- * removíveis em Administração › Configurações.
+ * Configuração inicial de uma ferramentaria (moldes, matrizes, dispositivos e usinagem sob
+ * encomenda): plano de contas gerencial industrial, centros de custo por setor produtivo, contas,
+ * formas de pagamento, grupos tributários e funil comercial. Opcionalmente, dados de
+ * demonstração — sempre marcados como demonstração e removíveis em Administração › Configurações.
  */
 final class Seeds
 {
+    /** Categorias de produto criadas pelos dados de demonstração (inclui as de versões anteriores). */
+    private const CATEGORIAS_DEMO = [
+        'Moldes e ferramentais', 'Componentes para moldes', 'Aços e matérias-primas', 'Ferramentas de corte', 'Serviços de ferramentaria',
+        'Ferramentas elétricas', 'Ferramentas manuais', 'EPI — proteção individual', 'Fixação', 'Acessórios e consumíveis', 'Serviços',
+    ];
+
+    /** Distribuição da folha entre os centros de custo (escala 4: 100% = 1.000.000). */
+    private const RATEIO_FOLHA = [
+        ['1', 120_000], ['2.1', 80_000], ['2.2', 50_000], ['3.1', 90_000], ['3.2', 230_000],
+        ['3.3', 130_000], ['3.4', 70_000], ['3.5', 160_000], ['3.6', 70_000],
+    ];
+
     /** Estrutura mínima para operar. */
     public static function basico(int $empresaId): void
     {
@@ -36,17 +49,17 @@ final class Seeds
             }
             $inicio = date('Y-m-01', (int) strtotime('-6 months'));
             if (!DB::val('SELECT 1 FROM contas_financeiras WHERE empresa_id = ? LIMIT 1', [$empresaId])) {
-                $caixa = DB::insert('contas_financeiras', ['empresa_id' => $empresaId, 'nome' => 'Caixa da loja', 'tipo' => 'CAIXA', 'saldo_inicial' => '0.00', 'data_saldo_inicial' => $inicio, 'cor' => '#16a34a', 'criado_por' => Auth::id()]);
+                $caixa = DB::insert('contas_financeiras', ['empresa_id' => $empresaId, 'nome' => 'Caixa (dinheiro)', 'tipo' => 'CAIXA', 'saldo_inicial' => '0.00', 'data_saldo_inicial' => $inicio, 'cor' => '#16a34a', 'criado_por' => Auth::id()]);
                 $banco = DB::insert('contas_financeiras', ['empresa_id' => $empresaId, 'nome' => 'Banco — conta movimento', 'tipo' => 'BANCO', 'saldo_inicial' => '0.00', 'data_saldo_inicial' => $inicio, 'cor' => '#2563eb', 'criado_por' => Auth::id()]);
                 if (!DB::val('SELECT 1 FROM formas_pagamento LIMIT 1')) {
                     self::formasPagamento($caixa, $banco);
                 }
             }
             if (!DB::val('SELECT 1 FROM depositos WHERE empresa_id = ? LIMIT 1', [$empresaId])) {
-                DB::insert('depositos', ['empresa_id' => $empresaId, 'nome' => 'Depósito principal', 'padrao' => 1]);
+                DB::insert('depositos', ['empresa_id' => $empresaId, 'nome' => 'Almoxarifado central', 'padrao' => 1]);
             }
             if (!DB::val('SELECT 1 FROM crm_etapas LIMIT 1')) {
-                foreach ([['Novo contato', 10, '#64748b'], ['Qualificação', 25, '#0ea5e9'], ['Proposta enviada', 50, '#6366f1'], ['Negociação', 75, '#f59e0b']] as $i => [$nome, $prob, $cor]) {
+                foreach ([['Contato inicial', 10, '#64748b'], ['RFQ recebida (desenho/3D)', 25, '#0ea5e9'], ['Orçamento técnico enviado', 50, '#6366f1'], ['Negociação', 75, '#f59e0b']] as $i => [$nome, $prob, $cor]) {
                     DB::insert('crm_etapas', ['nome' => $nome, 'ordem' => $i + 1, 'probabilidade' => $prob, 'cor' => $cor]);
                 }
             }
@@ -59,7 +72,8 @@ final class Seeds
 
     private static function unidades(): void
     {
-        foreach ([['UN', 'Unidade', 0], ['PC', 'Peça', 0], ['CX', 'Caixa', 0], ['PAR', 'Par', 0], ['KIT', 'Kit', 0], ['KG', 'Quilograma', 1], ['M', 'Metro', 1], ['M2', 'Metro quadrado', 1], ['L', 'Litro', 1], ['H', 'Hora', 1]] as [$s, $d, $f]) {
+        foreach ([['UN', 'Unidade', 0], ['PC', 'Peça', 0], ['CJ', 'Conjunto', 0], ['JG', 'Jogo', 0], ['CX', 'Caixa', 0], ['PAR', 'Par', 0], ['KIT', 'Kit', 0],
+            ['KG', 'Quilograma', 1], ['M', 'Metro', 1], ['M2', 'Metro quadrado', 1], ['L', 'Litro', 1], ['H', 'Hora', 1]] as [$s, $d, $f]) {
             DB::exec('INSERT IGNORE INTO unidades_medida (sigla, descricao, fracionavel) VALUES (?, ?, ?)', [$s, $d, $f]);
         }
     }
@@ -69,30 +83,39 @@ final class Seeds
         if (DB::val('SELECT 1 FROM grupos_tributarios LIMIT 1')) {
             return;
         }
-        DB::insert('grupos_tributarios', ['nome' => 'Simples Nacional — revenda tributada', 'icms_cst' => '102', 'pis_cst' => '49', 'cofins_cst' => '49', 'cfop_interno' => '5102', 'cfop_interestadual' => '6102']);
-        DB::insert('grupos_tributarios', ['nome' => 'Simples Nacional — com substituição tributária', 'icms_cst' => '500', 'pis_cst' => '49', 'cofins_cst' => '49', 'cfop_interno' => '5405', 'cfop_interestadual' => '6404']);
+        foreach ([
+            ['Simples Nacional — venda de produção própria', '102', '5101', '6101', 'Moldes, matrizes, dispositivos e peças fabricados pela empresa.'],
+            ['Simples Nacional — revenda de mercadorias', '102', '5102', '6102', 'Componentes e materiais comprados de terceiros e revendidos.'],
+            ['Simples Nacional — industrialização por encomenda', '102', '5124', '6124', 'Industrialização sobre material do cliente (o retorno do material usa CFOP 5902/6902).'],
+            ['Simples Nacional — com substituição tributária', '500', '5405', '6404', null],
+        ] as [$nome, $cst, $interno, $inter, $info]) {
+            DB::insert('grupos_tributarios', ['nome' => $nome, 'icms_cst' => $cst, 'pis_cst' => '49', 'cofins_cst' => '49', 'cfop_interno' => $interno, 'cfop_interestadual' => $inter, 'informacoes' => $info]);
+        }
     }
 
-    /** Plano de contas gerencial padrão (DRE com margem de contribuição e EBITDA). */
+    /** Plano de contas gerencial de uma indústria sob encomenda (DRE com margem de contribuição e EBITDA). */
     private static function planoContas(int $raiz): void
     {
         $contas = [
             ['1', 'Receitas operacionais', 'RECEITA', 0, null, 'OPERACIONAL'],
-            ['1.1', 'Venda de mercadorias', 'RECEITA', 1, 'receita_vendas', 'OPERACIONAL'],
-            ['1.2', 'Prestação de serviços', 'RECEITA', 1, 'receita_servicos', 'OPERACIONAL'],
+            ['1.1', 'Venda de produtos (moldes, matrizes, peças e componentes)', 'RECEITA', 1, 'receita_vendas', 'OPERACIONAL'],
+            ['1.2', 'Prestação de serviços (usinagem, eletroerosão e manutenção de moldes)', 'RECEITA', 1, 'receita_servicos', 'OPERACIONAL'],
             ['1.3', 'Outras receitas operacionais', 'RECEITA', 1, null, 'OPERACIONAL'],
             ['2', 'Deduções da receita', 'DEDUCAO', 0, null, 'OPERACIONAL'],
             ['2.1', 'Impostos sobre vendas (Simples Nacional/DAS)', 'DEDUCAO', 1, 'impostos_vendas', 'OPERACIONAL'],
             ['2.2', 'Devoluções e abatimentos', 'DEDUCAO', 1, 'devolucoes', 'OPERACIONAL'],
-            ['3', 'Custos variáveis', 'CUSTO_VARIAVEL', 0, null, 'OPERACIONAL'],
-            ['3.1', 'Custo das mercadorias vendidas (CMV)', 'CUSTO_VARIAVEL', 1, 'cmv', 'OPERACIONAL'],
+            ['3', 'Custos variáveis de produção e vendas', 'CUSTO_VARIAVEL', 0, null, 'OPERACIONAL'],
+            ['3.1', 'Custo dos produtos e mercadorias vendidos (CPV/CMV)', 'CUSTO_VARIAVEL', 1, 'cmv', 'OPERACIONAL'],
             ['3.2', 'Perdas e quebras de estoque', 'CUSTO_VARIAVEL', 1, 'perdas_estoque', 'OPERACIONAL'],
             ['3.3', 'Sobras de inventário', 'CUSTO_VARIAVEL', 1, 'sobras_estoque', 'OPERACIONAL'],
+            ['3.4', 'Matéria-prima aplicada na produção (aços, cobre e grafite)', 'CUSTO_VARIAVEL', 1, 'materia_prima', 'OPERACIONAL'],
+            ['3.5', 'Serviços de terceiros na produção (tratamento térmico, texturização)', 'CUSTO_VARIAVEL', 1, 'servicos_terceiros_producao', 'OPERACIONAL'],
+            ['3.6', 'Ferramentas de corte e insumos de produção', 'CUSTO_VARIAVEL', 1, 'insumos_producao', 'OPERACIONAL'],
             ['4', 'Despesas variáveis', 'DESPESA_VARIAVEL', 0, null, 'OPERACIONAL'],
             ['4.1', 'Comissões sobre vendas', 'DESPESA_VARIAVEL', 1, 'comissoes', 'OPERACIONAL'],
             ['4.2', 'Taxas de cartão e meios de pagamento', 'DESPESA_VARIAVEL', 1, 'taxas_cartao', 'OPERACIONAL'],
             ['4.3', 'Fretes e entregas', 'DESPESA_VARIAVEL', 1, 'fretes_vendas', 'OPERACIONAL'],
-            ['4.4', 'Embalagens', 'DESPESA_VARIAVEL', 1, null, 'OPERACIONAL'],
+            ['4.4', 'Embalagens e caixas para transporte de moldes', 'DESPESA_VARIAVEL', 1, null, 'OPERACIONAL'],
             ['4.5', 'Diferenças de caixa', 'DESPESA_VARIAVEL', 1, 'quebra_caixa', 'OPERACIONAL'],
             ['5', 'Despesas fixas', 'DESPESA_FIXA', 0, null, 'OPERACIONAL'],
             ['5.1', 'Pessoal', 'DESPESA_FIXA', 0, null, 'OPERACIONAL'],
@@ -100,20 +123,22 @@ final class Seeds
             ['5.1.2', 'Encargos sociais (INSS, FGTS)', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['5.1.3', 'Pró-labore', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['5.1.4', 'Benefícios (VT, VR, plano de saúde)', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
-            ['5.2', 'Ocupação', 'DESPESA_FIXA', 0, null, 'OPERACIONAL'],
-            ['5.2.1', 'Aluguel', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
+            ['5.1.5', 'Uniformes, EPIs e treinamentos', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
+            ['5.2', 'Ocupação e utilidades', 'DESPESA_FIXA', 0, null, 'OPERACIONAL'],
+            ['5.2.1', 'Aluguel do galpão', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['5.2.2', 'Energia elétrica', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['5.2.3', 'Água e esgoto', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['5.2.4', 'Condomínio, IPTU e seguros', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['5.3', 'Administrativas', 'DESPESA_FIXA', 0, null, 'OPERACIONAL'],
             ['5.3.1', 'Internet e telefonia', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
-            ['5.3.2', 'Sistemas e softwares', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
+            ['5.3.2', 'Sistemas e softwares (ERP, CAD/CAM)', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['5.3.3', 'Contabilidade e assessorias', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['5.3.4', 'Material de escritório e limpeza', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
-            ['5.3.5', 'Manutenção e reparos', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
+            ['5.3.5', 'Manutenção de máquinas e instalações', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
+            ['5.3.6', 'Calibração de instrumentos e certificações', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['5.4', 'Comerciais', 'DESPESA_FIXA', 0, null, 'OPERACIONAL'],
-            ['5.4.1', 'Marketing e publicidade', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
-            ['5.4.2', 'Viagens e deslocamentos', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
+            ['5.4.1', 'Marketing, feiras e publicidade', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
+            ['5.4.2', 'Viagens e visitas técnicas', 'DESPESA_FIXA', 1, null, 'OPERACIONAL'],
             ['6', 'Depreciação e amortização', 'DEPRECIACAO', 0, null, 'OPERACIONAL'],
             ['6.1', 'Depreciação de máquinas, equipamentos e ferramentas', 'DEPRECIACAO', 1, 'depreciacao', 'OPERACIONAL'],
             ['7', 'Resultado financeiro', 'RECEITA_FINANCEIRA', 0, null, 'OPERACIONAL'],
@@ -125,7 +150,7 @@ final class Seeds
             ['7.2.1', 'Juros e multas pagos', 'DESPESA_FINANCEIRA', 1, 'juros_pagos', 'OPERACIONAL'],
             ['7.2.2', 'Descontos concedidos', 'DESPESA_FINANCEIRA', 1, 'descontos_concedidos', 'OPERACIONAL'],
             ['7.2.3', 'Tarifas bancárias', 'DESPESA_FINANCEIRA', 1, 'tarifas_bancarias', 'OPERACIONAL'],
-            ['7.2.4', 'Juros de empréstimos', 'DESPESA_FINANCEIRA', 1, null, 'FINANCIAMENTO'],
+            ['7.2.4', 'Juros de empréstimos e financiamentos', 'DESPESA_FINANCEIRA', 1, null, 'FINANCIAMENTO'],
             ['8', 'Impostos sobre o lucro', 'IMPOSTO_LUCRO', 0, null, 'OPERACIONAL'],
             ['8.1', 'IRPJ e CSLL', 'IMPOSTO_LUCRO', 1, null, 'OPERACIONAL'],
             ['9', 'Investimentos', 'INVESTIMENTO', 0, null, 'INVESTIMENTO'],
@@ -144,7 +169,7 @@ final class Seeds
             ['11.5', 'Empréstimos e financiamentos', 'PATRIMONIAL', 1, 'emprestimos', 'FINANCIAMENTO'],
             ['11.6', 'Aportes de sócios', 'PATRIMONIAL', 1, 'aportes', 'FINANCIAMENTO'],
             ['11.7', 'Distribuição de lucros', 'PATRIMONIAL', 1, 'distribuicao_lucros', 'FINANCIAMENTO'],
-            ['11.8', 'Adiantamentos e cauções', 'PATRIMONIAL', 1, null, 'OPERACIONAL'],
+            ['11.8', 'Adiantamentos de clientes e cauções', 'PATRIMONIAL', 1, null, 'OPERACIONAL'],
         ];
         $ids = [];
         foreach ($contas as [$codigo, $nome, $tipo, $analitica, $papel, $dfc]) {
@@ -157,11 +182,15 @@ final class Seeds
         PlanoContas::limparCache();
     }
 
+    /** Centros de custo por setor: comercial, cada etapa produtiva da ferramentaria e apoio. */
     private static function centrosCusto(int $raiz): void
     {
         $ccs = [
-            ['1', 'Administrativo', 1], ['2', 'Comercial', 0], ['2.1', 'Loja e balcão', 1], ['2.2', 'Vendas externas', 1],
-            ['3', 'Operações', 0], ['3.1', 'Estoque e logística', 1], ['3.2', 'Assistência técnica', 1], ['4', 'Financeiro', 1],
+            ['1', 'Administrativo e financeiro', 1],
+            ['2', 'Comercial', 0], ['2.1', 'Vendas e orçamentos técnicos', 1], ['2.2', 'Pós-venda e assistência técnica', 1],
+            ['3', 'Produção', 0], ['3.1', 'Projeto e engenharia (CAD/CAM)', 1], ['3.2', 'Usinagem CNC', 1], ['3.3', 'Eletroerosão', 1],
+            ['3.4', 'Retífica', 1], ['3.5', 'Bancada e montagem', 1], ['3.6', 'Try-out e qualidade', 1],
+            ['4', 'Manutenção e utilidades', 1],
         ];
         $ids = [];
         foreach ($ccs as [$codigo, $nome, $analitico]) {
@@ -174,13 +203,13 @@ final class Seeds
     private static function formasPagamento(int $caixa, int $banco): void
     {
         $formas = [
-            ['Dinheiro', 'DINHEIRO', $caixa, 1, 30, 0, '0', '0', 1, 1, '01', 1],
+            ['Boleto bancário', 'BOLETO', $banco, 6, 30, 30, '0', '2.90', 0, 0, '15', 1],
             ['PIX', 'PIX', $banco, 1, 30, 0, '0', '0', 1, 0, '17', 2],
-            ['Cartão de débito', 'CARTAO_DEBITO', $banco, 1, 30, 1, '1.39', '0', 0, 0, '04', 3],
+            ['Transferência bancária', 'TRANSFERENCIA', $banco, 1, 30, 0, '0', '0', 1, 0, '18', 3],
             ['Cartão de crédito', 'CARTAO_CREDITO', $banco, 12, 30, 30, '3.19', '0', 0, 0, '03', 4],
-            ['Boleto bancário', 'BOLETO', $banco, 6, 30, 30, '0', '2.90', 0, 0, '15', 5],
-            ['Crediário da loja', 'CREDIARIO', $banco, 10, 30, 30, '0', '0', 0, 0, '05', 6],
-            ['Transferência bancária', 'TRANSFERENCIA', $banco, 1, 30, 0, '0', '0', 1, 0, '18', 7],
+            ['Cartão de débito', 'CARTAO_DEBITO', $banco, 1, 30, 1, '1.39', '0', 0, 0, '04', 5],
+            ['Dinheiro', 'DINHEIRO', $caixa, 1, 30, 0, '0', '0', 1, 1, '01', 6],
+            ['Carteira própria (crediário)', 'CREDIARIO', $banco, 10, 30, 30, '0', '0', 0, 0, '05', 7],
         ];
         foreach ($formas as [$nome, $tipo, $conta, $parc, $int, $prazo, $taxa, $fixa, $imediata, $troco, $meio, $ordem]) {
             DB::insert('formas_pagamento', [
@@ -193,15 +222,21 @@ final class Seeds
 
     // ================================================================== demonstração
 
-    /** Três meses de operação fictícia de uma loja de ferramentas (tudo marcado como demonstração). */
+    /**
+     * Três meses de operação fictícia de uma ferramentaria de moldes e matrizes: projetos de moldes,
+     * estampos e dispositivos, serviços de usinagem e manutenção de moldes, revenda de componentes,
+     * consumo de aço e ferramentas de corte, máquinas e instrumentos, equipe de chão de fábrica e
+     * empréstimos de instrumentos. Tudo marcado como demonstração.
+     */
     public static function demonstracao(int $empresaId): void
     {
         DB::tx(static function () use ($empresaId): void {
-            mt_srand(20261217);
+            mt_srand(20261218);
             $raiz = Empresa::raiz($empresaId);
             $adminId = (int) Auth::id();
             $cc = static fn (string $codigo): int => (int) DB::val('SELECT id FROM centros_custo WHERE empresa_id = ? AND codigo = ?', [$raiz, $codigo]);
             $pc = static fn (string $codigo): int => (int) DB::val('SELECT id FROM plano_contas WHERE empresa_id = ? AND codigo = ?', [$raiz, $codigo]);
+            $rateio = static fn (array $partes): array => array_map(static fn (array $r): array => ['centro_custo_id' => $cc($r[0]), 'percentual' => $r[1]], $partes);
             $caixa = (int) DB::val("SELECT id FROM contas_financeiras WHERE empresa_id = ? AND tipo = 'CAIXA' ORDER BY id LIMIT 1", [$empresaId]);
             $banco = (int) DB::val("SELECT id FROM contas_financeiras WHERE empresa_id = ? AND tipo = 'BANCO' ORDER BY id LIMIT 1", [$empresaId]);
             $forma = static fn (string $tipo): int => (int) DB::val('SELECT id FROM formas_pagamento WHERE tipo = ? ORDER BY id LIMIT 1', [$tipo]);
@@ -212,107 +247,173 @@ final class Seeds
             $inicioData = date('Y-m-01', (int) strtotime(date('Y-m-01') . ' -2 months'));
             $inicio = -(int) (new \DateTimeImmutable($inicioData))->diff(new \DateTimeImmutable($hoje))->days;
 
-            // Vendedores de demonstração (inativos: não acessam o sistema).
+            // Equipe comercial de demonstração (inativos: não acessam o sistema).
             $vendedores = [$adminId];
-            foreach ([['Ana Ribeiro (demonstração)', 'ana.demo@exemplo.invalid', '2.1'], ['Bruno Teixeira (demonstração)', 'bruno.demo@exemplo.invalid', '2.2']] as [$nome, $email, $ccod]) {
+            foreach ([['Ana Ribeiro (demonstração)', 'ana.demo@exemplo.invalid', '2.1', '2.0000'], ['Bruno Teixeira (demonstração)', 'bruno.demo@exemplo.invalid', '2.2', '3.0000']] as [$nome, $email, $ccod, $comissao]) {
                 $uid = DB::val('SELECT id FROM usuarios WHERE email = ?', [$email]);
                 if (!$uid) {
                     $uid = DB::insert('usuarios', [
                         'nome' => $nome, 'email' => $email, 'senha_hash' => Crypto::hashPassword(bin2hex(random_bytes(24))), 'perfil' => 'VENDEDOR',
-                        'centro_custo_id' => $cc($ccod), 'comissao_percentual' => '3.0000', 'ativo' => 0,
+                        'centro_custo_id' => $cc($ccod), 'comissao_percentual' => $comissao, 'ativo' => 0,
                         'motivo_inativacao' => 'Usuário fictício dos dados de demonstração (não acessa o sistema).', 'inativado_em' => DB::now(),
                     ]);
                 }
                 $vendedores[] = (int) $uid;
             }
 
+            // Equipe do chão de fábrica (fictícia)
+            $colaboradores = [];
+            foreach ([
+                ['Carlos Menezes (exemplo)', 'Ferramenteiro líder', 'Bancada e montagem', '3.5'],
+                ['Sérgio Batista (exemplo)', 'Ferramenteiro', 'Bancada e montagem', '3.5'],
+                ['Diego Fontana (exemplo)', 'Operador de CNC', 'Usinagem CNC', '3.2'],
+                ['Thiago Rocha (exemplo)', 'Operador de CNC — 2º turno', 'Usinagem CNC', '3.2'],
+                ['Rafael Nunes (exemplo)', 'Operador de eletroerosão', 'Eletroerosão', '3.3'],
+                ['Marcos Tavares (exemplo)', 'Retificador', 'Retífica', '3.4'],
+                ['Juliana Prado (exemplo)', 'Projetista CAD/CAM', 'Projeto e engenharia', '3.1'],
+                ['Paulo Henrique Lima (exemplo)', 'Inspetor de qualidade', 'Try-out e qualidade', '3.6'],
+            ] as [$nome, $cargo, $setor, $ccod]) {
+                $colaboradores[] = DB::insert('colaboradores', ['empresa_id' => $empresaId, 'nome' => $nome, 'cargo' => $cargo, 'setor' => $setor, 'centro_custo_id' => $cc($ccod), 'demo' => 1, 'criado_por' => $adminId]);
+            }
+
             // Catálogo
             $cats = [];
-            foreach (['Ferramentas elétricas', 'Ferramentas manuais', 'EPI — proteção individual', 'Fixação', 'Acessórios e consumíveis', 'Serviços'] as $c) {
-                $cats[$c] = DB::insert('categorias_produto', ['nome' => $c]);
+            foreach (array_slice(self::CATEGORIAS_DEMO, 0, 5) as $c) {
+                $cats[$c] = (int) (DB::val('SELECT id FROM categorias_produto WHERE nome = ? LIMIT 1', [$c]) ?: DB::insert('categorias_produto', ['nome' => $c]));
             }
-            $grupo = (int) DB::val('SELECT id FROM grupos_tributarios ORDER BY id LIMIT 1');
-            $catalogo = [
-                ['FER-001', 'Furadeira de impacto 650 W', 'UN', '189.90', '329.90', 'Ferramentas elétricas', 4, '84672100', 4],
-                ['FER-002', 'Parafusadeira 12 V com 2 baterias', 'UN', '239.00', '429.90', 'Ferramentas elétricas', 3, '84672100', 4],
-                ['FER-003', 'Esmerilhadeira angular 4.1/2" 850 W', 'UN', '159.00', '279.90', 'Ferramentas elétricas', 3, '84672910', 5],
-                ['FER-004', 'Serra circular 7.1/4" 1400 W', 'UN', '289.00', '499.90', 'Ferramentas elétricas', 2, '84672200', 2],
-                ['FER-005', 'Lixadeira orbital 240 W', 'UN', '139.00', '249.90', 'Ferramentas elétricas', 2, '84672910', 2],
-                ['FER-006', 'Soprador térmico 2000 W', 'UN', '99.00', '179.90', 'Ferramentas elétricas', 2, '84672990', 2],
-                ['MAN-001', 'Jogo de chaves combinadas 6–22 mm (12 peças)', 'UN', '79.90', '149.90', 'Ferramentas manuais', 4, '82041100', 6],
-                ['MAN-002', 'Martelo unha 27 mm cabo de fibra', 'UN', '24.90', '49.90', 'Ferramentas manuais', 8, '82052000', 10],
-                ['MAN-003', 'Trena emborrachada 5 m', 'UN', '12.50', '29.90', 'Ferramentas manuais', 15, '90173010', 16],
-                ['MAN-004', 'Alicate universal 8"', 'UN', '18.90', '39.90', 'Ferramentas manuais', 10, '82032090', 12],
-                ['MAN-005', 'Jogo de chaves de fenda e Phillips (6 peças)', 'UN', '22.00', '44.90', 'Ferramentas manuais', 10, '82054000', 10],
-                ['MAN-006', 'Nível de alumínio 60 cm', 'UN', '21.00', '42.90', 'Ferramentas manuais', 6, '90158090', 6],
-                ['MAN-007', 'Chave inglesa 10"', 'UN', '27.50', '54.90', 'Ferramentas manuais', 6, '82041200', 6],
-                ['EPI-001', 'Luva de vaqueta (par)', 'PAR', '9.80', '22.90', 'EPI — proteção individual', 30, '42032900', 22],
-                ['EPI-002', 'Óculos de proteção incolor', 'UN', '4.90', '14.90', 'EPI — proteção individual', 40, '90049010', 25],
-                ['EPI-003', 'Capacete de segurança com jugular', 'UN', '16.00', '34.90', 'EPI — proteção individual', 15, '65061000', 10],
-                ['EPI-004', 'Protetor auricular tipo plug (par)', 'PAR', '1.20', '4.90', 'EPI — proteção individual', 100, '39269090', 20],
-                ['FIX-001', 'Parafuso sextavado 1/4" x 2" (caixa com 100)', 'CX', '18.00', '39.90', 'Fixação', 10, '73181500', 12],
-                ['FIX-002', 'Bucha de nylon 8 mm (caixa com 100)', 'CX', '6.50', '16.90', 'Fixação', 20, '39269090', 16],
-                ['FIX-003', 'Prego 17x27 (kg)', 'KG', '14.00', '27.90', 'Fixação', 25, '73171090', 14],
-                ['FIX-004', 'Abraçadeira de nylon 200 mm (pacote com 100)', 'PC', '7.90', '19.90', 'Fixação', 15, '39269090', 12],
-                ['ACE-001', 'Disco de corte inox 4.1/2"', 'UN', '2.10', '6.90', 'Acessórios e consumíveis', 100, '68042211', 30],
-                ['ACE-002', 'Broca aço rápido 8 mm', 'UN', '4.30', '11.90', 'Acessórios e consumíveis', 40, '82075011', 18],
-                ['ACE-003', 'Jogo de brocas para concreto (5 peças)', 'UN', '19.00', '42.90', 'Acessórios e consumíveis', 12, '82075011', 10],
-                ['ACE-004', 'Fita isolante 20 m', 'UN', '3.20', '8.90', 'Acessórios e consumíveis', 50, '39191010', 20],
-                ['ACE-005', 'Extensão elétrica 10 m com 3 tomadas', 'UN', '32.00', '69.90', 'Acessórios e consumíveis', 8, '85444200', 8],
+            $grupo = static function (string $nome): ?int {
+                $id = DB::val('SELECT id FROM grupos_tributarios WHERE nome = ? LIMIT 1', [$nome]) ?: DB::val('SELECT id FROM grupos_tributarios ORDER BY id LIMIT 1');
+                return $id ? (int) $id : null;
+            };
+            $gProducao = $grupo('Simples Nacional — venda de produção própria');
+            $gRevenda = $grupo('Simples Nacional — revenda de mercadorias');
+            // [código, nome, unidade, custo, preço, categoria, NCM, fornecedor, ponto de pedido, repor até, peso nas vendas, consumo semanal mín–máx]
+            $estocaveis = [
+                ['CMP-001', 'Pino extrator nitretado Ø4 × 160 mm', 'UN', '12.80', '26.90', 'Componentes para moldes', '73182400', 1, 60, 200, 9, [0, 0]],
+                ['CMP-002', 'Pino extrator nitretado Ø6 × 200 mm', 'UN', '16.90', '34.90', 'Componentes para moldes', '73182400', 1, 50, 160, 8, [0, 0]],
+                ['CMP-003', 'Bucha-guia temperada Ø20 mm', 'UN', '38.00', '79.90', 'Componentes para moldes', '73269090', 1, 16, 48, 4, [0, 0]],
+                ['CMP-004', 'Coluna-guia temperada Ø20 × 120 mm', 'UN', '46.00', '96.90', 'Componentes para moldes', '73269090', 1, 16, 48, 4, [0, 0]],
+                ['CMP-005', 'Mola para molde Ø25 × 64 mm (carga média)', 'UN', '21.00', '44.90', 'Componentes para moldes', '73202090', 1, 24, 72, 5, [0, 0]],
+                ['CMP-006', 'Anel de centragem Ø100 mm', 'UN', '64.00', '129.90', 'Componentes para moldes', '73269090', 1, 6, 18, 2, [0, 0]],
+                ['CMP-007', 'Bucha de injeção SR 15,5 × 60 mm', 'UN', '92.00', '189.90', 'Componentes para moldes', '73269090', 1, 6, 16, 2, [0, 0]],
+                ['CMP-008', 'Engate rápido para refrigeração 1/4"', 'UN', '14.50', '32.90', 'Componentes para moldes', '84818099', 1, 30, 90, 4, [0, 0]],
+                ['CMP-009', 'Cilindro hidráulico para gaveta (curso 50 mm)', 'UN', '420.00', '789.00', 'Componentes para moldes', '84122110', 1, 2, 6, 1, [0, 0]],
+                ['MAT-001', 'Aço P20 beneficiado — bloco (kg)', 'KG', '27.50', '44.00', 'Aços e matérias-primas', '72249000', 0, 200, 600, 0, [60, 180]],
+                ['MAT-002', 'Aço H13 recozido — bloco (kg)', 'KG', '45.00', '72.00', 'Aços e matérias-primas', '72249000', 0, 80, 240, 0, [15, 60]],
+                ['MAT-003', 'Aço SAE 1045 — barras e chapas (kg)', 'KG', '9.60', '16.00', 'Aços e matérias-primas', '72149910', 0, 120, 400, 0, [30, 100]],
+                ['MAT-004', 'Cobre eletrolítico para eletrodos (kg)', 'KG', '76.00', '120.00', 'Aços e matérias-primas', '74071010', 3, 15, 50, 0, [2, 6]],
+                ['MAT-005', 'Grafite para eletroerosão — bloco (kg)', 'KG', '205.00', '320.00', 'Aços e matérias-primas', '38011000', 3, 5, 15, 0, [0, 2]],
+                ['FER-001', 'Fresa de topo metal duro Ø10 mm — 4 cortes', 'UN', '162.00', '259.00', 'Ferramentas de corte', '82077010', 2, 6, 18, 0, [0, 3]],
+                ['FER-002', 'Fresa toroidal metal duro Ø16 R1 mm', 'UN', '245.00', '389.00', 'Ferramentas de corte', '82077010', 2, 3, 9, 0, [0, 1]],
+                ['FER-003', 'Inserto de metal duro APMT 1135', 'UN', '24.50', '39.00', 'Ferramentas de corte', '82090011', 2, 30, 100, 0, [6, 20]],
+                ['FER-004', 'Broca de metal duro Ø8,5 mm', 'UN', '136.00', '219.00', 'Ferramentas de corte', '82075011', 2, 3, 9, 0, [0, 1]],
+                ['FER-005', 'Macho máquina M8 × 1,25', 'UN', '41.00', '69.00', 'Ferramentas de corte', '82074010', 2, 6, 18, 0, [0, 2]],
             ];
             $produtos = [];
-            foreach ($catalogo as [$codigo, $nome, $un, $custo, $preco, $cat, $min, $ncm, $peso]) {
-                $custo = Dec::fromE4(Dec::mulDiv(Dec::e4($custo), 90, 100)); // custo negociado com o distribuidor
+            foreach ($estocaveis as [$codigo, $nome, $un, $custo, $preco, $cat, $ncm, $forn, $ponto, $repor, $peso, $consumo]) {
                 $id = DB::insert('produtos', [
                     'tipo' => 'PRODUTO', 'codigo' => $codigo, 'nome' => $nome, 'categoria_id' => $cats[$cat], 'unidade' => $un, 'ncm' => $ncm,
-                    'grupo_tributario_id' => $grupo, 'preco_venda' => $preco, 'custo_referencia' => $custo, 'margem_alvo_percentual' => '45.0000',
-                    'controla_estoque' => 1, 'estoque_minimo' => Dec::qty($min * 1000), 'demo' => 1, 'criado_por' => $adminId,
+                    'grupo_tributario_id' => $gRevenda, 'preco_venda' => $preco, 'custo_referencia' => $custo, 'margem_alvo_percentual' => '45.0000',
+                    'controla_estoque' => 1, 'estoque_minimo' => Dec::qty($ponto * 1000), 'demo' => 1, 'criado_por' => $adminId,
                 ]);
-                $forn = match (substr($codigo, 0, 3)) { 'FER', 'MAN' => 0, 'FIX' => 1, 'EPI' => 2, default => in_array($codigo, ['ACE-004', 'ACE-005'], true) ? 3 : 1 };
-                $produtos[] = ['id' => $id, 'custo' => Dec::e4($custo), 'preco' => Dec::cents($preco), 'min' => $min, 'peso' => $peso, 'kg' => $un === 'KG', 'forn' => $forn];
+                $produtos[] = [
+                    'id' => $id, 'codigo' => $codigo, 'custo' => Dec::e4($custo), 'kg' => $un === 'KG', 'forn' => $forn, 'ponto' => $ponto * 1000,
+                    'repor' => $repor * 1000, 'peso' => $peso, 'consumo' => $consumo, 'conta' => str_starts_with($codigo, 'FER') ? '3.6' : '3.4',
+                ];
             }
-            // Promoção vigente para movimentar o giro
-            DB::exec("UPDATE produtos SET preco_promocional = '24.90', promocao_inicio = ?, promocao_fim = ? WHERE codigo = 'MAN-003' AND demo = 1", [$dia(-5), $dia(10)]);
+            // Promoção vigente para girar o estoque de molas
+            DB::exec("UPDATE produtos SET preco_promocional = '39.90', promocao_inicio = ?, promocao_fim = ? WHERE codigo = 'CMP-005' AND demo = 1", [$dia(-5), $dia(10)]);
+            $encomenda = [];
+            foreach ([
+                ['MLD-001', 'Molde de injeção plástica (sob encomenda)', '48000.00', '84807100'],
+                ['MLD-002', 'Estampo progressivo (sob encomenda)', '36000.00', '82073000'],
+                ['MLD-003', 'Dispositivo de controle dimensional (sob encomenda)', '9800.00', '90318099'],
+                ['PEC-001', 'Peça usinada conforme desenho do cliente', '380.00', '84879000'],
+            ] as [$codigo, $nome, $preco, $ncm]) {
+                $encomenda[$codigo] = DB::insert('produtos', [
+                    'tipo' => 'PRODUTO', 'codigo' => $codigo, 'nome' => $nome, 'categoria_id' => $cats['Moldes e ferramentais'], 'unidade' => 'UN', 'ncm' => $ncm,
+                    'grupo_tributario_id' => $gProducao, 'preco_venda' => $preco, 'margem_alvo_percentual' => '30.0000', 'controla_estoque' => 0, 'demo' => 1, 'criado_por' => $adminId,
+                ]);
+            }
             $servicos = [];
-            foreach ([['SRV-001', 'Manutenção de ferramenta elétrica', '120.00'], ['SRV-002', 'Afiação de discos e serras', '35.00']] as [$codigo, $nome, $preco]) {
-                $servicos[] = DB::insert('produtos', [
-                    'tipo' => 'SERVICO', 'codigo' => $codigo, 'nome' => $nome, 'categoria_id' => $cats['Serviços'], 'unidade' => 'UN',
+            foreach ([
+                ['SRV-001', 'Manutenção corretiva de molde', 'UN', '1850.00'],
+                ['SRV-002', 'Manutenção preventiva de molde', 'UN', '980.00'],
+                ['SRV-003', 'Usinagem CNC (hora-máquina)', 'H', '185.00'],
+                ['SRV-004', 'Eletroerosão por penetração (hora)', 'H', '165.00'],
+                ['SRV-005', 'Eletroerosão a fio (hora)', 'H', '145.00'],
+                ['SRV-006', 'Projeto 3D de molde — CAD (hora)', 'H', '150.00'],
+                ['SRV-007', 'Try-out de molde (hora de injetora)', 'H', '240.00'],
+            ] as [$codigo, $nome, $un, $preco]) {
+                $servicos[$codigo] = DB::insert('produtos', [
+                    'tipo' => 'SERVICO', 'codigo' => $codigo, 'nome' => $nome, 'categoria_id' => $cats['Serviços de ferramentaria'], 'unidade' => $un,
                     'preco_venda' => $preco, 'controla_estoque' => 0, 'demo' => 1, 'criado_por' => $adminId,
                 ]);
             }
 
             // Parceiros (sem documentos reais)
             $fornecedores = [];
-            foreach ([['Distribuidora Ferramax (exemplo)', 'Campinas', 'SP'], ['Atacado Parafusos Sul (exemplo)', 'Joinville', 'SC'], ['EPI Seguro Distribuidora (exemplo)', 'São Paulo', 'SP'], ['Volt Materiais Elétricos (exemplo)', 'Belo Horizonte', 'MG']] as [$nome, $cid, $uf]) {
+            foreach ([
+                ['Aços Especiais Tupã (exemplo)', 'Diadema', 'SP'], ['Normaflex Componentes para Moldes (exemplo)', 'Joinville', 'SC'],
+                ['Corte Preciso Ferramentas (exemplo)', 'Caxias do Sul', 'RS'], ['Eletrocobre Eletrodos e Grafite (exemplo)', 'Guarulhos', 'SP'],
+                ['Termotec Tratamento Térmico (exemplo)', 'São Bernardo do Campo', 'SP'], ['Máquinas Ferramenteiras Sul (exemplo)', 'Joinville', 'SC'],
+                ['Metrolab Calibração e Ensaios (exemplo)', 'Campinas', 'SP'],
+            ] as [$nome, $cid, $uf]) {
                 $fornecedores[] = DB::insert('parceiros', ['tipo_pessoa' => 'J', 'nome' => $nome, 'fornecedor' => 1, 'cidade' => $cid, 'uf' => $uf, 'demo' => 1, 'criado_por' => $adminId]);
             }
-            $clientesPj = [];
-            foreach (['Construtora Horizonte (exemplo)', 'Marcenaria Bom Corte (exemplo)', 'Serralheria Aço Forte (exemplo)', 'Condomínio Jardim das Flores (exemplo)', 'Oficina Rota 10 (exemplo)', 'Reformas Casa Nova (exemplo)'] as $i => $nome) {
-                $clientesPj[] = DB::insert('parceiros', [
-                    'tipo_pessoa' => 'J', 'nome' => $nome, 'cliente' => 1, 'cidade' => ['São Paulo', 'Guarulhos', 'Osasco', 'Santo André', 'São Paulo', 'Barueri'][$i], 'uf' => 'SP',
-                    'limite_credito' => '15000.00', 'vendedor_id' => $vendedores[2], 'origem' => ['Indicação', 'Google', 'Visita do vendedor', 'Indicação', 'Instagram', 'Google'][$i],
-                    'demo' => 1, 'criado_por' => $adminId,
-                ]);
-            }
-            $clientesPf = [];
-            foreach (['Carlos Pereira (exemplo)', 'Mariana Souza (exemplo)', 'João Batista (exemplo)', 'Fernanda Lima (exemplo)', 'Ricardo Alves (exemplo)', 'Patrícia Gomes (exemplo)', 'Eduardo Martins (exemplo)', 'Luciana Rocha (exemplo)'] as $i => $nome) {
-                $clientesPf[] = DB::insert('parceiros', [
-                    'tipo_pessoa' => 'F', 'nome' => $nome, 'cliente' => 1, 'cidade' => 'São Paulo', 'uf' => 'SP',
-                    'origem' => ['Instagram', 'Passou na loja', 'Indicação', 'Google', 'Passou na loja', 'Instagram', 'Indicação', 'Passou na loja'][$i],
-                    'demo' => 1, 'criado_por' => $adminId,
+            $clientes = [];
+            foreach ([
+                ['Plastiforma Injetados (exemplo)', 'Joinville', 'SC', '250000.00', 'Indicação'],
+                ['Autopeças Vale Norte (exemplo)', 'São Bernardo do Campo', 'SP', '300000.00', 'Feira/evento'],
+                ['Injeplast Utilidades Domésticas (exemplo)', 'Diadema', 'SP', '150000.00', 'Visita do vendedor'],
+                ['Eletrobrisa Eletrodomésticos (exemplo)', 'Curitiba', 'PR', '300000.00', 'Google'],
+                ['Polimax Embalagens (exemplo)', 'Guarulhos', 'SP', '200000.00', 'Indicação'],
+                ['Estampa Forte Metalúrgica (exemplo)', 'Caxias do Sul', 'RS', '150000.00', 'Feira/evento'],
+                ['Brinquedos Arco-Íris Industrial (exemplo)', 'Americana', 'SP', '80000.00', 'LinkedIn'],
+                ['Tampas & Fechos Indústria (exemplo)', 'Itu', 'SP', '200000.00', 'Prospecção ativa'],
+            ] as [$nome, $cid, $uf, $limite, $origem]) {
+                $clientes[] = DB::insert('parceiros', [
+                    'tipo_pessoa' => 'J', 'nome' => $nome, 'cliente' => 1, 'cidade' => $cid, 'uf' => $uf, 'limite_credito' => $limite,
+                    'vendedor_id' => $vendedores[1], 'origem' => $origem, 'demo' => 1, 'criado_por' => $adminId,
                 ]);
             }
 
-            // Aporte inicial de capital
+            // Capital de giro dos sócios na implantação
             Titulos::criar([
-                'empresa_id' => $empresaId, 'tipo' => 'RECEBER', 'descricao' => 'Aporte de capital dos sócios', 'plano_conta_id' => $pc('11.6'),
-                'valor_total' => 8_000_000, 'data_competencia' => $dia($inicio - 3), 'data_vencimento' => $dia($inicio - 3), 'demo' => 1,
+                'empresa_id' => $empresaId, 'tipo' => 'RECEBER', 'descricao' => 'Aporte de capital dos sócios (saldo de implantação)', 'plano_conta_id' => $pc('11.6'),
+                'valor_total' => 35_000_000, 'data_competencia' => $dia($inicio - 3), 'data_vencimento' => $dia($inicio - 3), 'demo' => 1,
                 'liquidar' => ['data_pagamento' => $dia($inicio - 3), 'conta_financeira_id' => $banco],
             ], false);
 
-            // Bens do imobilizado comprados na abertura e ao longo do período
-            $bem = static function (string $codigo, string $nome, string $cat, string $ccod, int $valor, int $residual, int $vida, int $off, string $conta, int $forn)
-                use ($empresaId, $dia, $cc, $pc, $banco, $adminId): void {
+            // Parque de máquinas e instrumentos já existentes na implantação (sem desembolso no período)
+            $bens = [];
+            foreach ([
+                ['DEMO-PAT-001', 'Centro de usinagem CNC vertical — curso 1.020 × 520 mm', 'EQUIPAMENTO', '3.2', 42_000_000, 6_000_000, 120, 12_600_000, 'Usinagem — célula 1'],
+                ['DEMO-PAT-002', 'Eletroerosão por penetração CNC — 50 A', 'EQUIPAMENTO', '3.3', 28_000_000, 4_000_000, 120, 8_400_000, 'Eletroerosão'],
+                ['DEMO-PAT-003', 'Eletroerosão a fio CNC', 'EQUIPAMENTO', '3.3', 36_000_000, 5_000_000, 120, 6_200_000, 'Eletroerosão'],
+                ['DEMO-PAT-004', 'Retífica plana tangencial 600 × 300 mm', 'EQUIPAMENTO', '3.4', 9_500_000, 1_000_000, 120, 3_800_000, 'Retífica'],
+                ['DEMO-PAT-005', 'Fresadora ferramenteira com leitor digital', 'EQUIPAMENTO', '3.5', 6_800_000, 800_000, 120, 3_000_000, 'Ferramentaria — bancada'],
+                ['DEMO-PAT-006', 'Torno mecânico universal 1.500 mm', 'EQUIPAMENTO', '3.5', 5_400_000, 600_000, 120, 2_400_000, 'Ferramentaria — bancada'],
+                ['DEMO-PAT-007', 'Ponte rolante 5 t', 'EQUIPAMENTO', '4', 8_500_000, 1_000_000, 180, 2_000_000, 'Galpão'],
+                ['DEMO-PAT-008', 'Estação de trabalho CAD/CAM', 'INFORMATICA', '3.1', 2_200_000, 200_000, 48, 900_000, 'Engenharia'],
+                ['DEMO-PAT-009', 'Compressor de ar parafuso 20 HP', 'EQUIPAMENTO', '4', 3_800_000, 400_000, 120, 1_100_000, 'Casa de máquinas'],
+                ['DEMO-PAT-010', 'Paquímetro digital 0–150 mm', 'FERRAMENTA', '3.6', 89_000, 0, 60, 30_000, 'Sala de metrologia'],
+                ['DEMO-PAT-011', 'Micrômetro externo 0–25 mm', 'FERRAMENTA', '3.6', 125_000, 0, 60, 40_000, 'Sala de metrologia'],
+                ['DEMO-PAT-012', 'Relógio comparador 0–10 mm com base magnética', 'FERRAMENTA', '3.6', 98_000, 0, 60, 32_000, 'Sala de metrologia'],
+                ['DEMO-PAT-013', 'Jogo de blocos-padrão (47 peças)', 'FERRAMENTA', '3.6', 680_000, 0, 120, 120_000, 'Sala de metrologia'],
+                ['DEMO-PAT-014', 'Torquímetro de estalo 40–200 N·m', 'FERRAMENTA', '3.5', 165_000, 0, 60, 50_000, 'Ferramentaria — armário de ferramentas'],
+                ['DEMO-PAT-015', 'Kit de polimento pneumático', 'FERRAMENTA', '3.5', 230_000, 0, 36, 90_000, 'Ferramentaria — armário de ferramentas'],
+            ] as [$codigo, $nome, $cat, $ccod, $valor, $residual, $vida, $acumulada, $local]) {
+                $bens[$codigo] = DB::insert('bens', [
+                    'empresa_id' => $empresaId, 'codigo' => $codigo, 'nome' => $nome, 'categoria' => $cat, 'localizacao' => $local, 'centro_custo_id' => $cc($ccod),
+                    'data_aquisicao' => $inicioData, 'valor_aquisicao' => Dec::money($valor), 'valor_residual' => Dec::money($residual), 'vida_util_meses' => $vida,
+                    'depreciacao_acumulada' => Dec::money($acumulada), 'condicao' => 'BOM', 'demo' => 1, 'criado_por' => $adminId,
+                    'observacoes' => 'Bem de demonstração — saldo de implantação: adquirido antes do início do uso do sistema, com a depreciação acumulada informada na implantação.',
+                ]);
+            }
+            // Bens comprados no período (pagos no ato)
+            $bem = static function (string $codigo, string $nome, string $cat, string $ccod, int $valor, int $residual, int $vida, int $off, string $conta, int $forn, string $local)
+                use ($empresaId, $dia, $cc, $pc, $banco, $adminId): int {
                 $data = $dia($off);
                 $tid = Titulos::criar([
                     'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => $nome . ' (imobilizado)', 'plano_conta_id' => $pc($conta),
@@ -320,44 +421,19 @@ final class Seeds
                     'rateio' => [['centro_custo_id' => $cc($ccod), 'percentual' => 1_000_000]], 'demo' => 1,
                     'liquidar' => ['data_pagamento' => $data, 'conta_financeira_id' => $banco],
                 ], false);
-                DB::insert('bens', [
-                    'empresa_id' => $empresaId, 'codigo' => $codigo, 'nome' => $nome, 'categoria' => $cat, 'centro_custo_id' => $cc($ccod),
+                return DB::insert('bens', [
+                    'empresa_id' => $empresaId, 'codigo' => $codigo, 'nome' => $nome, 'categoria' => $cat, 'localizacao' => $local, 'centro_custo_id' => $cc($ccod),
                     'fornecedor_id' => $forn, 'data_aquisicao' => $data, 'valor_aquisicao' => Dec::money($valor), 'valor_residual' => Dec::money($residual),
                     'vida_util_meses' => $vida, 'condicao' => 'NOVO', 'demo' => 1, 'criado_por' => $adminId,
                     'observacoes' => 'Bem de demonstração (pagamento no título #' . $tid . ').',
                 ]);
             };
 
-            // Linha do tempo em ordem cronológica: reposição semanal de estoque, vendas e depósitos do caixa.
-            $eventos = [[$inicio, 0, 'reposicao', []]];
-            for ($o = $inicio; $o <= 0; $o++) {
-                $dow = (int) date('N', (int) strtotime($dia($o)));
-                if ($dow === 7) {
-                    continue;
-                }
-                if ($dow === 1 && $o > $inicio) {
-                    $eventos[] = [$o, 0, 'reposicao', []];
-                }
-                $n = $dow === 6 ? mt_rand(8, 12) : mt_rand(6, 10);
-                for ($k = 0; $k < $n; $k++) {
-                    $eventos[] = [$o, 2, 'venda', []];
-                }
-                if ($dow === 5 || $dow === 6) {
-                    $eventos[] = [$o, 3, 'deposito', []];
-                }
-            }
-            $eventos[] = [$inicio, 1, 'bem', ['DEMO-PAT-001', 'Notebook do escritório', 'INFORMATICA', '1', 420_000, 40_000, 36, '9.3', 3]];
-            $eventos[] = [$inicio, 1, 'bem', ['DEMO-PAT-002', 'Balcão expositor de vidro', 'MOVEL', '2.1', 360_000, 30_000, 120, '9.2', 0]];
-            $eventos[] = [$inicio + 9, 1, 'bem', ['DEMO-PAT-003', 'Paleteira manual 2.500 kg', 'EQUIPAMENTO', '3.1', 215_000, 20_000, 60, '9.1', 0]];
-            $eventos[] = [$inicio + 23, 1, 'bem', ['DEMO-PAT-004', 'Compressor de ar 50 L 2 HP', 'EQUIPAMENTO', '3.2', 289_000, 29_000, 60, '9.1', 3]];
-            $eventos[] = [$inicio + 37, 1, 'bem', ['DEMO-PAT-005', 'Furadeira de bancada (assistência técnica)', 'FERRAMENTA', '3.2', 189_000, 19_000, 60, '9.1', 0]];
-            usort($eventos, static fn (array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
-
             $comprar = static function (int $forn, string $data, int $off, array $itens, bool $receber = true) use ($fornecedores, $deposito, $dia, $forma, $banco, $hoje): int {
                 $compra = ['fornecedor_id' => $fornecedores[$forn], 'deposito_id' => $deposito, 'data_emissao' => $data, 'itens' => $itens, 'demo' => 1,
-                    'frete' => mt_rand(0, 2) > 0 ? mt_rand(8000, 25000) : 0, 'observacoes' => 'Compra de demonstração.'];
+                    'frete' => mt_rand(0, 2) > 0 ? mt_rand(9000, 38000) : 0, 'observacoes' => 'Compra de demonstração.'];
                 $total = Compras::calcular($compra)['total'];
-                $n = $total > 500_000 ? 3 : ($total > 150_000 ? 2 : 1);
+                $n = $total > 1_500_000 ? 3 : ($total > 400_000 ? 2 : 1);
                 $compra['condicao_pagamento'] = implode('/', array_map(static fn (int $k): string => (string) (28 * $k), range(1, $n))) . ' dias';
                 $compra['parcelas'] = [];
                 foreach (Dec::allocate($total, array_fill(0, $n, 1)) as $k => $valor) {
@@ -375,13 +451,175 @@ final class Seeds
                 return $cid;
             };
 
+            $faturar = static function (int $vid, string $data, int $off, int $parcelas, string $tipoForma) use ($forma): void {
+                $total = Dec::cents((string) DB::val('SELECT total FROM vendas WHERE id = ?', [$vid]));
+                Vendas::faturar($vid, ['data' => $data, 'parcelas' => [['forma_pagamento_id' => $forma($tipoForma), 'valor' => $total, 'parcelas' => $parcelas]]]);
+                if ($off < -2 && mt_rand(1, 100) <= 85) {
+                    Vendas::entregar($vid);
+                }
+            };
+
+            // Reposição de componentes para moldes dos clientes (venda de balcão B2B).
+            $vendiveis = array_values(array_filter($produtos, static fn (array $p): bool => $p['peso'] > 0));
+            $somaPeso = array_sum(array_column($vendiveis, 'peso'));
+            $vendaComponentes = static function (string $data, int $off) use ($vendiveis, $somaPeso, $deposito, $clientes, $vendedores, $faturar): void {
+                $itens = [];
+                $usados = [];
+                $n = mt_rand(1, 4);
+                for ($k = 0; $k < $n; $k++) {
+                    $alvo = mt_rand(1, $somaPeso);
+                    $escolhido = 0;
+                    foreach ($vendiveis as $i => $p) {
+                        $alvo -= $p['peso'];
+                        if ($alvo <= 0) {
+                            $escolhido = $i;
+                            break;
+                        }
+                    }
+                    if (isset($usados[$escolhido])) {
+                        continue;
+                    }
+                    $usados[$escolhido] = true;
+                    $p = $vendiveis[$escolhido];
+                    $qtd = (in_array($p['codigo'], ['CMP-001', 'CMP-002', 'CMP-008'], true) ? mt_rand(6, 30) : mt_rand(1, 6)) * 1000;
+                    if (Estoque::saldo($p['id'], $deposito)['disponivel'] < $qtd) {
+                        continue;
+                    }
+                    $itens[] = ['produto_id' => $p['id'], 'quantidade' => $qtd];
+                }
+                if (!$itens) {
+                    return;
+                }
+                $vid = Vendas::salvar(null, ['tipo' => 'PEDIDO', 'cliente_id' => $clientes[mt_rand(0, count($clientes) - 1)], 'vendedor_id' => $vendedores[mt_rand(0, 1)],
+                    'deposito_id' => $deposito, 'data_emissao' => $data, 'itens' => $itens, 'demo' => 1]);
+                $faturar($vid, $data, $off, 1, mt_rand(1, 100) <= 25 ? 'PIX' : 'BOLETO');
+            };
+
+            // Serviços: manutenção de moldes dos clientes e horas de usinagem/eletroerosão/projeto/try-out.
+            $refMolde = static fn (): string => 'molde ref. ' . ['TP', 'CX', 'PT', 'GB', 'AL', 'EN'][mt_rand(0, 5)] . '-' . mt_rand(100, 999);
+            $vendaServico = static function (string $data, int $off) use ($servicos, $vendiveis, $deposito, $clientes, $vendedores, $faturar, $refMolde): void {
+                $itens = [];
+                if (mt_rand(1, 100) <= 45) {
+                    $corretiva = mt_rand(1, 100) <= 65;
+                    $itens[] = ['produto_id' => $servicos[$corretiva ? 'SRV-001' : 'SRV-002'], 'quantidade' => 1000,
+                        'preco_unitario' => $corretiva ? mt_rand(12, 68) * 10_000 : mt_rand(8, 22) * 10_000,
+                        'descricao' => ($corretiva ? 'Manutenção corretiva — ' : 'Manutenção preventiva — ') . $refMolde()];
+                    if (mt_rand(1, 100) <= 60) {
+                        $p = $vendiveis[mt_rand(0, 4)];
+                        $qtd = mt_rand(2, 10) * 1000;
+                        if (Estoque::saldo($p['id'], $deposito)['disponivel'] >= $qtd) {
+                            $itens[] = ['produto_id' => $p['id'], 'quantidade' => $qtd];
+                        }
+                    }
+                } else {
+                    $codigo = ['SRV-003', 'SRV-003', 'SRV-004', 'SRV-005', 'SRV-006', 'SRV-007'][mt_rand(0, 5)];
+                    $itens[] = ['produto_id' => $servicos[$codigo], 'quantidade' => mt_rand(4, 36) * 1000 + (mt_rand(0, 1) ? 500 : 0)];
+                }
+                $vid = Vendas::salvar(null, ['tipo' => 'PEDIDO', 'cliente_id' => $clientes[mt_rand(0, count($clientes) - 1)], 'vendedor_id' => $vendedores[2],
+                    'deposito_id' => $deposito, 'data_emissao' => $data, 'itens' => $itens, 'condicao_pagamento' => 'Boleto 30 dias', 'demo' => 1]);
+                $faturar($vid, $data, $off, 1, 'BOLETO');
+            };
+
+            // Projetos sob encomenda faturados semana a semana: [produto, cliente, descrição, quantidade, preço unitário, parcelas, tratamento térmico].
+            $projetos = [
+                ['MLD-001', 4, 'Molde de injeção 2 cavidades — tampa de pote 250 ml', 1000, 5_800_000, 3, 420_000],
+                ['PEC-001', 0, 'Lote de peças usinadas — postiços de molde', 32_000, 42_000, 1, 0],
+                ['MLD-002', 5, 'Estampo progressivo — terminal elétrico', 1000, 4_400_000, 3, 310_000],
+                ['MLD-001', 7, 'Molde de injeção 4 cavidades — tampa flip-top 28 mm', 1000, 6_200_000, 3, 470_000],
+                ['MLD-003', 1, 'Dispositivo de controle dimensional — suporte de farol', 1000, 1_280_000, 2, 0],
+                ['MLD-001', 0, 'Molde de injeção 4 cavidades — engrenagem técnica em POM', 1000, 6_400_000, 3, 440_000],
+                ['PEC-001', 2, 'Lote de peças usinadas — eletrodos de cobre', 40_000, 29_000, 1, 0],
+                ['MLD-002', 1, 'Estampo progressivo — abraçadeira de 2 furos', 1000, 3_900_000, 3, 280_000],
+                ['MLD-001', 2, 'Molde de injeção 2 cavidades — puxador de gaveta', 1000, 4_900_000, 3, 350_000],
+                ['MLD-001', 1, 'Molde de injeção 8 cavidades — conector automotivo 12 vias', 1000, 7_800_000, 3, 590_000],
+                ['MLD-001', 3, 'Molde de injeção 1 cavidade — tampa traseira de liquidificador', 1000, 7_200_000, 3, 480_000],
+                ['MLD-003', 5, 'Dispositivo de controle dimensional — grade frontal', 1000, 1_650_000, 2, 0],
+                ['PEC-001', 3, 'Lote de peças usinadas — placas extratoras', 24_000, 61_000, 1, 0],
+                ['MLD-001', 4, 'Molde de injeção 1 cavidade — caixa organizadora 20 L', 1000, 6_800_000, 3, 520_000],
+            ];
+            $novoProjeto = static function (int $k) use ($projetos, $clientes): array {
+                $p = $projetos[$k % count($projetos)];
+                $p[1] = $clientes[$p[1]];
+                return $p;
+            };
+
+            // Consumo semanal de aço, eletrodos e ferramentas de corte na produção (custo pelo custo médio).
+            $consumir = static function (string $data) use ($produtos, $deposito, $empresaId, $pc, $rateio): void {
+                $porConta = ['3.4' => 0, '3.6' => 0];
+                foreach ($produtos as $p) {
+                    [$min, $max] = $p['consumo'];
+                    if ($max <= 0) {
+                        continue;
+                    }
+                    $qtd = mt_rand($min, $max) * 1000 + ($p['kg'] ? mt_rand(0, 999) : 0);
+                    $qtd = min($qtd, Estoque::saldo($p['id'], $deposito)['quantidade']);
+                    if (!$p['kg']) {
+                        $qtd = intdiv($qtd, 1000) * 1000;
+                    }
+                    if ($qtd <= 0) {
+                        continue;
+                    }
+                    $mov = Estoque::movimentar($p['id'], $deposito, -$qtd, 'SAIDA', null, 'CONSUMO', null, 'Requisição semanal', 'Consumo na produção (demonstração)', $data . ' 17:30:00');
+                    if ($mov) {
+                        $porConta[$p['conta']] += $mov['custo_total'];
+                    }
+                }
+                foreach ($porConta as $conta => $valor) {
+                    if ($valor <= 0) {
+                        continue;
+                    }
+                    Titulos::criar([
+                        'empresa_id' => $empresaId, 'tipo' => 'PROVISAO', 'natureza' => 'D', 'plano_conta_id' => $pc($conta), 'valor_total' => $valor,
+                        'descricao' => ($conta === '3.4' ? 'Matéria-prima aplicada na produção' : 'Ferramentas de corte consumidas') . ' — semana de ' . date('d/m', (int) strtotime($data)),
+                        'data_competencia' => $data, 'origem' => 'ESTOQUE', 'demo' => 1,
+                        'rateio' => $rateio($conta === '3.4' ? [['3.2', 550_000], ['3.3', 250_000], ['3.5', 200_000]] : [['3.2', 800_000], ['3.5', 200_000]]),
+                    ], false);
+                }
+            };
+
+            // Linha do tempo em ordem cronológica.
+            $eventos = [[$inicio, 0, 'reposicao', []]];
+            $proximoProjeto = $inicio + 4;
+            $k = 0;
+            for ($o = $inicio; $o <= 0; $o++) {
+                $dow = (int) date('N', (int) strtotime($dia($o)));
+                if ($dow >= 6) {
+                    continue;
+                }
+                if ($dow === 1 && $o > $inicio) {
+                    $eventos[] = [$o, 0, 'reposicao', []];
+                }
+                if (mt_rand(1, 100) <= 70) {
+                    $eventos[] = [$o, 2, 'componentes', []];
+                }
+                if (mt_rand(1, 100) <= 45) {
+                    $eventos[] = [$o, 2, 'servico', []];
+                }
+                if ($o >= $proximoProjeto) {
+                    $projeto = $novoProjeto($k++);
+                    if ($projeto[6] > 0 && $o - 3 >= $inicio) {
+                        $eventos[] = [$o - 3, 1, 'terceiro', [$projeto[2], $projeto[6]]];
+                    }
+                    $eventos[] = [$o, 2, 'projeto', $projeto];
+                    $proximoProjeto = $o + 7;
+                }
+                if ($dow === 5) {
+                    $eventos[] = [$o, 3, 'consumo', []];
+                    $eventos[] = [$o, 4, 'deposito', []];
+                }
+            }
+            $eventos[] = [$inicio + 18, 1, 'bem', ['DEMO-PAT-016', 'Centro de usinagem CNC vertical compacto com 4º eixo', 'EQUIPAMENTO', '3.2', 31_000_000, 4_000_000, 120, '9.1', 5, 'Usinagem — célula 2']];
+            $eventos[] = [$inicio + 18, 1, 'financiamento', [24_800_000, 48]];
+            $eventos[] = [$inicio + 45, 1, 'bem', ['DEMO-PAT-017', 'Rugosímetro portátil', 'FERRAMENTA', '3.6', 840_000, 0, 60, '9.1', 6, 'Sala de metrologia']];
+            usort($eventos, static fn (array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
+
             foreach ($eventos as [$off, , $tipo, $x]) {
                 $data = $dia($off);
                 if ($tipo === 'reposicao') {
-                    // Ponto de pedido: repõe até ~10 semanas de giro o que caiu abaixo de ~4 semanas.
+                    // Ponto de pedido: o que caiu abaixo do ponto é reposto até o nível alvo.
                     foreach ([0, 1, 2, 3] as $forn) {
                         if ($forn === 2 && $off > -18) {
-                            continue; // a última compra de EPIs está aprovada e aguardando entrega
+                            continue; // a última compra de ferramentas de corte está aprovada e aguardando entrega
                         }
                         $itens = [];
                         foreach ($produtos as $p) {
@@ -389,113 +627,176 @@ final class Seeds
                                 continue;
                             }
                             $saldo = Estoque::saldo($p['id'], $deposito)['quantidade'];
-                            if ($saldo > $p['peso'] * 4000) {
+                            if ($saldo > $p['ponto']) {
                                 continue;
                             }
-                            $qtd = $p['peso'] * 10_000 - $saldo;
+                            $qtd = $p['repor'] - $saldo;
                             $qtd = $p['kg'] ? $qtd : intdiv($qtd + 999, 1000) * 1000;
-                            $itens[] = ['produto_id' => $p['id'], 'quantidade' => $qtd, 'custo_unitario' => $p['custo'] + Dec::percentOf($p['custo'], mt_rand(-60000, 60000))];
+                            $itens[] = ['produto_id' => $p['id'], 'quantidade' => $qtd, 'custo_unitario' => $p['custo'] + Dec::percentOf($p['custo'], mt_rand(-40000, 60000))];
                         }
                         if ($itens) {
                             $comprar($forn, $data, $off, $itens);
                         }
                     }
-                } elseif ($tipo === 'venda') {
-                    self::vendaDemo($empresaId, $data, $off, $produtos, $servicos, $clientesPj, $clientesPf, $vendedores, $forma, $banco, $deposito);
+                } elseif ($tipo === 'componentes') {
+                    $vendaComponentes($data, $off);
+                } elseif ($tipo === 'servico') {
+                    $vendaServico($data, $off);
+                } elseif ($tipo === 'projeto') {
+                    [$codigo, $cliente, $descricao, $qtd, $preco, $parcelas] = $x;
+                    $vid = Vendas::salvar(null, [
+                        'tipo' => 'PEDIDO', 'cliente_id' => $cliente, 'vendedor_id' => $vendedores[mt_rand(1, 100) <= 80 ? 1 : 0], 'deposito_id' => $deposito,
+                        'data_emissao' => $data, 'condicao_pagamento' => $parcelas > 1 ? sprintf('%dx boleto (30 em 30 dias)', $parcelas) : 'Boleto 30 dias',
+                        'itens' => [['produto_id' => $encomenda[$codigo], 'quantidade' => $qtd, 'preco_unitario' => $preco, 'descricao' => $descricao]],
+                        'observacoes' => 'Projeto de demonstração.', 'demo' => 1,
+                    ]);
+                    $faturar($vid, $data, $off, $parcelas, 'BOLETO');
+                } elseif ($tipo === 'terceiro') {
+                    [$descricao, $valor] = $x;
+                    $venc = $dia($off + 28);
+                    $tid = Titulos::criar([
+                        'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => 'Tratamento térmico (têmpera, revenimento e nitretação) — ' . $descricao,
+                        'plano_conta_id' => $pc('3.5'), 'valor_total' => $valor, 'data_competencia' => $data, 'data_vencimento' => $venc, 'parceiro_id' => $fornecedores[4],
+                        'rateio' => $rateio([['3.2', 1_000_000]]), 'demo' => 1,
+                    ], false);
+                    if ($venc <= $hoje) {
+                        Titulos::baixar($tid, ['data_pagamento' => $venc, 'conta_financeira_id' => $banco]);
+                    }
+                } elseif ($tipo === 'consumo') {
+                    $consumir($data);
                 } elseif ($tipo === 'deposito') {
                     $saldo = Titulos::saldoConta($caixa, $data);
                     if ($saldo > 50_000) {
-                        Titulos::transferir(['conta_origem_id' => $caixa, 'conta_destino_id' => $banco, 'valor' => $saldo - 30_000, 'data' => $data,
+                        Titulos::transferir(['conta_origem_id' => $caixa, 'conta_destino_id' => $banco, 'valor' => $saldo - 20_000, 'data' => $data,
                             'descricao' => 'Depósito do dinheiro do caixa no banco', 'demo' => 1]);
                     }
                 } elseif ($tipo === 'bem') {
-                    [$codigo, $nome, $cat, $ccod, $valor, $residual, $vida, $conta, $forn] = $x;
-                    $bem($codigo, $nome, $cat, $ccod, $valor, $residual, $vida, $off, $conta, $fornecedores[$forn]);
+                    [$codigo, $nome, $cat, $ccod, $valor, $residual, $vida, $conta, $forn, $local] = $x;
+                    $bens[$codigo] = $bem($codigo, $nome, $cat, $ccod, $valor, $residual, $vida, $off, $conta, $fornecedores[$forn], $local);
+                } elseif ($tipo === 'financiamento') {
+                    // 80% do centro de usinagem financiados: liberação no ato, amortização + juros (0,95% a.m.) todo dia 15.
+                    [$valor, $parcelas] = $x;
+                    Titulos::criar([
+                        'empresa_id' => $empresaId, 'tipo' => 'RECEBER', 'descricao' => 'Financiamento do centro de usinagem — liberação do banco (80%)',
+                        'plano_conta_id' => $pc('11.5'), 'valor_total' => $valor, 'data_competencia' => $data, 'data_vencimento' => $data, 'demo' => 1,
+                        'liquidar' => ['data_pagamento' => $data, 'conta_financeira_id' => $banco],
+                    ], false);
+                    $saldoDevedor = $valor;
+                    $amortizacao = intdiv($valor, $parcelas);
+                    $mesBase = date('Y-m-01', (int) strtotime($data));
+                    for ($m = 1; $m <= $parcelas; $m++) {
+                        $venc = Recorrencias::vencimento(date('Y-m-01', (int) strtotime("$mesBase +$m months")), 15);
+                        if ($venc > $dia(62)) {
+                            break;
+                        }
+                        $juros = Dec::percentOf($saldoDevedor, 9_500);
+                        foreach ([['11.5', $amortizacao, 'amortização', []], ['7.2.4', $juros, 'juros', $rateio([['1', 1_000_000]])]] as [$conta, $v, $rotulo, $rat]) {
+                            $tid = Titulos::criar([
+                                'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => sprintf('Financiamento do centro de usinagem — parcela %d/%d (%s)', $m, $parcelas, $rotulo),
+                                'plano_conta_id' => $pc($conta), 'valor_total' => $v, 'data_competencia' => $venc, 'data_vencimento' => $venc, 'rateio' => $rat, 'demo' => 1,
+                            ], false);
+                            if ($venc <= $hoje) {
+                                Titulos::baixar($tid, ['data_pagamento' => $venc, 'conta_financeira_id' => $banco]);
+                            }
+                        }
+                        $saldoDevedor -= $amortizacao;
+                    }
                 }
             }
 
-            // Compras em andamento: uma aguardando aprovação e uma aprovada aguardando a entrega.
-            $pendentes = array_values(array_filter($produtos, static fn (array $p): bool => $p['forn'] === 0));
-            $cid = $comprar(0, $dia(-1), -1, array_map(static fn (array $p): array => ['produto_id' => $p['id'], 'quantidade' => $p['peso'] * 3000, 'custo_unitario' => $p['custo']], array_slice($pendentes, 0, 5)), false);
+            // Compras em andamento: aço para um projeto novo aguardando aprovação e ferramentas de corte aprovadas aguardando entrega.
+            $porCodigo = array_column($produtos, null, 'codigo');
+            $cid = $comprar(0, $dia(-1), -1, [
+                ['produto_id' => $porCodigo['MAT-001']['id'], 'quantidade' => 480_000, 'custo_unitario' => $porCodigo['MAT-001']['custo']],
+                ['produto_id' => $porCodigo['MAT-002']['id'], 'quantidade' => 160_000, 'custo_unitario' => $porCodigo['MAT-002']['custo']],
+            ], false);
             Compras::enviarAprovacao($cid);
-            $epis = array_values(array_filter($produtos, static fn (array $p): bool => $p['forn'] === 2));
-            $cid = $comprar(2, $dia(-3), -3, array_map(static fn (array $p): array => ['produto_id' => $p['id'], 'quantidade' => $p['peso'] * 4000, 'custo_unitario' => $p['custo']], $epis), false);
+            $corte = array_values(array_filter($produtos, static fn (array $p): bool => $p['forn'] === 2));
+            $cid = $comprar(2, $dia(-3), -3, array_map(static fn (array $p): array => ['produto_id' => $p['id'], 'quantidade' => $p['repor'], 'custo_unitario' => $p['custo']], $corte), false);
             Compras::aprovar($cid);
 
-            // Uma venda cancelada (cliente desistiu): estoque, receita e recebimento estornados.
+            // Uma venda cancelada: pedido de componentes em duplicidade, estoque, receita e recebimento estornados.
             $cancelar = DB::val("SELECT v.id FROM vendas v WHERE v.demo = 1 AND v.status IN ('FATURADO','ENTREGUE') AND v.cliente_id IS NOT NULL AND v.data_emissao <= ?
                                  AND NOT EXISTS (SELECT 1 FROM vendas_parcelas vp JOIN formas_pagamento f ON f.id = vp.forma_pagamento_id WHERE vp.venda_id = v.id AND f.tipo NOT IN ('PIX','DINHEIRO'))
                                  ORDER BY v.data_emissao DESC, v.id DESC LIMIT 1", [$dia(-6)]);
             if ($cancelar) {
-                Vendas::cancelar((int) $cancelar, 'Cliente desistiu da compra e o valor foi devolvido (demonstração).');
+                Vendas::cancelar((int) $cancelar, 'Pedido de componentes lançado em duplicidade; o valor foi devolvido ao cliente (demonstração).');
             }
 
             // Despesas fixas dos últimos meses (pagas no vencimento) e do mês corrente/seguinte (em aberto).
+            $folha = self::RATEIO_FOLHA;
             $fixas = [
-                ['5.2.1', 'Aluguel da loja', 380_000, 5, [['1', 1_000_000]]],
-                ['5.2.2', 'Energia elétrica', 72_000, 12, [['1', 600_000], ['3.2', 400_000]]],
-                ['5.2.3', 'Água e esgoto', 9_800, 12, [['1', 1_000_000]]],
-                ['5.3.1', 'Internet e telefonia', 24_990, 15, [['1', 1_000_000]]],
-                ['5.3.2', 'Sistemas e softwares', 38_900, 10, [['1', 1_000_000]]],
-                ['5.3.3', 'Honorários contábeis', 85_000, 10, [['4', 1_000_000]]],
-                ['5.1.1', 'Folha de pagamento', 980_000, 5, [['2.1', 700_000], ['3.1', 300_000]]],
-                ['5.1.2', 'Encargos sociais (INSS/FGTS)', 265_000, 20, [['2.1', 700_000], ['3.1', 300_000]]],
-                ['5.1.4', 'Vale-transporte e vale-refeição', 186_000, 5, [['2.1', 700_000], ['3.1', 300_000]]],
-                ['5.1.3', 'Pró-labore dos sócios', 500_000, 5, [['1', 1_000_000]]],
-                ['5.4.1', 'Anúncios e redes sociais', 120_000, 25, [['2.1', 500_000], ['2.2', 500_000]]],
+                ['5.2.1', 'Aluguel do galpão', 1_200_000, 5, [['1', 300_000], ['3.2', 400_000], ['3.5', 300_000]]],
+                ['5.2.2', 'Energia elétrica', 1_150_000, 12, [['3.2', 450_000], ['3.3', 350_000], ['4', 200_000]]],
+                ['5.2.3', 'Água e esgoto', 90_000, 12, [['1', 1_000_000]]],
+                ['5.3.1', 'Internet e telefonia', 48_000, 15, [['1', 1_000_000]]],
+                ['5.3.2', 'Licenças de software (ERP e CAD/CAM)', 390_000, 10, [['3.1', 750_000], ['1', 250_000]]],
+                ['5.3.3', 'Honorários contábeis', 220_000, 10, [['1', 1_000_000]]],
+                ['5.1.1', 'Folha de pagamento', 5_200_000, 5, $folha],
+                ['5.1.2', 'Encargos sociais (INSS/FGTS)', 1_400_000, 20, $folha],
+                ['5.1.4', 'Vale-transporte, vale-refeição e plano de saúde', 800_000, 5, $folha],
+                ['5.1.3', 'Pró-labore dos sócios', 1_200_000, 5, [['1', 1_000_000]]],
+                ['5.4.1', 'Marketing e presença digital', 250_000, 25, [['2.1', 1_000_000]]],
             ];
             for ($m = -2; $m <= 0; $m++) {
                 $comp = date('Y-m-01', (int) strtotime(date('Y-m-01') . " $m months"));
-                foreach ($fixas as $fi => [$conta, $desc, $valor, $diaVenc, $rateio]) {
+                foreach ($fixas as [$conta, $desc, $valor, $diaVenc, $partes]) {
                     $v = $valor;
                     if ($conta === '5.2.2') {
                         $v = $valor + Dec::percentOf($valor, mt_rand(-80000, 120000));
                     }
                     if ($conta === '5.4.1' && $m === -1) {
-                        $v = 190_000; // campanha extra: estoura o orçamento de marketing
+                        $v = 680_000; // estande em feira do setor: estoura o orçamento de marketing
+                        $desc = 'Estande em feira do setor e marketing';
                     }
                     $pagaNoMesSeguinte = in_array($conta, ['5.1.1', '5.1.2', '5.1.3'], true);
                     $venc = $pagaNoMesSeguinte ? Recorrencias::vencimento(date('Y-m-01', (int) strtotime($comp . ' +1 month')), $diaVenc) : Recorrencias::vencimento($comp, $diaVenc);
                     $tid = Titulos::criar([
                         'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => $desc . ' — ' . date('m/Y', (int) strtotime($comp)),
                         'plano_conta_id' => $pc($conta), 'valor_total' => $v, 'data_competencia' => $comp, 'data_vencimento' => $venc,
-                        'rateio' => array_map(static fn (array $r): array => ['centro_custo_id' => $cc($r[0]), 'percentual' => $r[1]], $rateio), 'demo' => 1,
+                        'rateio' => $rateio($partes), 'demo' => 1,
                     ], false);
                     if ($venc <= $hoje && !($conta === '5.3.1' && $m === 0)) {
                         $atraso = ($conta === '5.2.2' && $m === -1) ? 3 : 0;
                         Titulos::baixar($tid, [
                             'data_pagamento' => date('Y-m-d', min(strtotime($hoje), (int) strtotime("$venc +$atraso days"))), 'conta_financeira_id' => $banco,
-                            'juros' => $atraso ? 252 : 0, 'multa' => $atraso ? Dec::percentOf($v, 20000) : 0,
+                            'juros' => $atraso ? 1_150 : 0, 'multa' => $atraso ? Dec::percentOf($v, 20000) : 0,
                         ]);
                     }
                 }
                 // DAS (impostos provisionados nas vendas) e comissões do mês anterior.
-                if ($m <= 0) {
-                    $ant = date('Y-m-01', (int) strtotime($comp . ' -1 month'));
-                    $fimAnt = date('Y-m-t', (int) strtotime($ant));
-                    foreach ([['impostos_vendas', 'impostos_recolher', 'DAS — Simples Nacional', 20], ['comissoes', 'comissoes_pagar', 'Comissões de vendedores', 10]] as [$papel, $passivo, $desc, $diaVenc]) {
-                        $valor = Dec::cents((string) DB::val(
-                            "SELECT COALESCE(SUM(CASE WHEN natureza = 'D' THEN 1 ELSE -1 END * sinal * valor_total), 0) FROM lancamentos
-                             WHERE empresa_id = ? AND plano_conta_id = ? AND status <> 'CANCELADO' AND data_competencia BETWEEN ? AND ?",
-                            [$empresaId, PlanoContas::papel($papel, $empresaId), $ant, $fimAnt]
-                        ));
-                        if ($valor <= 0) {
-                            continue;
-                        }
-                        $venc = Recorrencias::vencimento($comp, $diaVenc);
-                        $tid = Titulos::criar([
-                            'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => $desc . ' — competência ' . date('m/Y', (int) strtotime($ant)),
-                            'plano_conta_id' => PlanoContas::papel($passivo, $empresaId), 'valor_total' => $valor, 'data_competencia' => min($venc, $hoje),
-                            'data_vencimento' => $venc, 'demo' => 1,
-                        ], false);
-                        if ($venc <= $hoje) {
-                            Titulos::baixar($tid, ['data_pagamento' => $venc, 'conta_financeira_id' => $banco]);
-                        }
+                $ant = date('Y-m-01', (int) strtotime($comp . ' -1 month'));
+                $fimAnt = date('Y-m-t', (int) strtotime($ant));
+                foreach ([['impostos_vendas', 'impostos_recolher', 'DAS — Simples Nacional', 20], ['comissoes', 'comissoes_pagar', 'Comissões de vendas', 10]] as [$papel, $passivo, $desc, $diaVenc]) {
+                    $valor = Dec::cents((string) DB::val(
+                        "SELECT COALESCE(SUM(CASE WHEN natureza = 'D' THEN 1 ELSE -1 END * sinal * valor_total), 0) FROM lancamentos
+                         WHERE empresa_id = ? AND plano_conta_id = ? AND status <> 'CANCELADO' AND data_competencia BETWEEN ? AND ?",
+                        [$empresaId, PlanoContas::papel($papel, $empresaId), $ant, $fimAnt]
+                    ));
+                    if ($valor <= 0) {
+                        continue;
+                    }
+                    $venc = Recorrencias::vencimento($comp, $diaVenc);
+                    $tid = Titulos::criar([
+                        'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => $desc . ' — competência ' . date('m/Y', (int) strtotime($ant)),
+                        'plano_conta_id' => PlanoContas::papel($passivo, $empresaId), 'valor_total' => $valor, 'data_competencia' => min($venc, $hoje),
+                        'data_vencimento' => $venc, 'demo' => 1,
+                    ], false);
+                    if ($venc <= $hoje) {
+                        Titulos::baixar($tid, ['data_pagamento' => $venc, 'conta_financeira_id' => $banco]);
                     }
                 }
             }
+            // Calibração anual dos instrumentos de medição (laboratório acreditado).
+            $calib = $dia($inicio + 33);
+            $tid = Titulos::criar([
+                'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => 'Calibração anual de instrumentos de medição (paquímetros, micrômetros, relógios e blocos-padrão)',
+                'plano_conta_id' => $pc('5.3.6'), 'valor_total' => 185_000, 'data_competencia' => $calib, 'data_vencimento' => $dia($inicio + 47),
+                'parceiro_id' => $fornecedores[6], 'rateio' => $rateio([['3.6', 1_000_000]]), 'demo' => 1,
+            ], false);
+            Titulos::baixar($tid, ['data_pagamento' => $dia($inicio + 47), 'conta_financeira_id' => $banco]);
 
-            // Recebimentos de cartão (D+30, com taxa) e boletos vencidos (a maioria paga; alguns em atraso).
+            // Recebimentos: cartão em D+30 com taxa; boletos vencidos, a maioria paga e alguns em atraso.
             foreach (DB::all(
                 "SELECT l.id, l.data_vencimento, l.valor_total, l.forma_pagamento_id, f.tipo AS forma_tipo FROM lancamentos l JOIN formas_pagamento f ON f.id = l.forma_pagamento_id
                  WHERE l.empresa_id = ? AND l.tipo = 'RECEBER' AND l.origem = 'VENDA' AND l.status = 'ABERTO' AND l.data_vencimento <= ? ORDER BY l.data_vencimento, l.id",
@@ -504,7 +805,7 @@ final class Seeds
                 $valor = Dec::cents((string) $t['valor_total']);
                 if (in_array($t['forma_tipo'], ['CARTAO_CREDITO', 'CARTAO_DEBITO'], true)) {
                     Titulos::baixar((int) $t['id'], ['data_pagamento' => (string) $t['data_vencimento'], 'conta_financeira_id' => $banco, 'taxa' => Titulos::taxaSugerida((int) $t['forma_pagamento_id'], $valor)]);
-                } elseif ($i % 6 !== 0) {
+                } elseif ($i % 7 !== 0) {
                     $atraso = $i % 4 === 0 ? 4 : 0;
                     $data = date('Y-m-d', min(strtotime($hoje), (int) strtotime($t['data_vencimento'] . " +$atraso days")));
                     Titulos::baixar((int) $t['id'], [
@@ -514,35 +815,52 @@ final class Seeds
                 }
             }
 
-            // Orçamentos em aberto, perdidos e pedidos aprovados (funil comercial).
-            for ($k = 0; $k < 9; $k++) {
-                $cliente = $clientesPj[$k % count($clientesPj)];
-                $itens = [];
-                foreach (array_rand($produtos, 3) as $pi) {
-                    $itens[] = ['produto_id' => $produtos[$pi]['id'], 'quantidade' => mt_rand(2, 12) * 1000];
-                }
+            // Propostas técnicas: em aberto, aprovadas (aguardando produção) e perdidas.
+            foreach ([
+                [7, 'MLD-001', 'Molde de injeção 4 cavidades — tampa flip-top 28 mm', 12_800_000, null],
+                [4, 'MLD-001', 'Molde de injeção 8 cavidades — pote 250 ml', 14_200_000, null],
+                [3, 'MLD-001', 'Molde família 2+2 cavidades — gabinete de liquidificador', 18_500_000, null],
+                [1, 'MLD-003', 'Dispositivo de controle dimensional — painel de porta', 1_850_000, null],
+                [6, 'SRV-001', 'Alteração de engenharia — molde de boneco articulado', 1_480_000, null],
+                [5, 'MLD-002', 'Estampo progressivo — terminal elétrico', 6_400_000, 'aprovar'],
+                [0, 'MLD-001', 'Molde de injeção 2 cavidades — carcaça de filtro', 9_600_000, 'aprovar'],
+                [2, 'MLD-001', 'Molde de injeção 1 cavidade — balde 12 L', 11_200_000, 'Prazo de entrega maior que o do concorrente'],
+                [1, 'MLD-002', 'Estampo progressivo — reforço de longarina', 8_900_000, 'Cliente adiou o projeto para o próximo ano'],
+            ] as [$cli, $codigo, $descricao, $valor, $desfecho]) {
+                $emissao = $dia(-mt_rand(0, 20));
                 $vid = Vendas::salvar(null, [
-                    'tipo' => 'ORCAMENTO', 'cliente_id' => $cliente, 'vendedor_id' => $vendedores[2 - ($k % 2)], 'data_emissao' => $dia(-mt_rand(0, 12)),
-                    'condicao_pagamento' => 'Boleto 30/60 dias', 'itens' => $itens, 'demo' => 1, 'desconto_percentual' => mt_rand(0, 1) ? 30000 : 0,
+                    'tipo' => 'ORCAMENTO', 'cliente_id' => $clientes[$cli], 'vendedor_id' => $vendedores[$codigo === 'SRV-001' ? 2 : 1], 'data_emissao' => $emissao,
+                    'validade' => date('Y-m-d', (int) strtotime("$emissao +30 days")), 'previsao_entrega' => $dia(mt_rand(45, 90)),
+                    'condicao_pagamento' => '40% no pedido, 30% no try-out e 30% na entrega',
+                    'itens' => [['produto_id' => $encomenda[$codigo] ?? $servicos[$codigo], 'quantidade' => 1000, 'preco_unitario' => $valor, 'descricao' => $descricao]],
+                    'observacoes' => 'Inclui projeto 3D, try-out com 50 peças e relatório dimensional. Proposta de demonstração.', 'demo' => 1,
                 ]);
-                if ($k >= 7) {
-                    Vendas::perder($vid, ['Preço acima do concorrente', 'Cliente adiou a obra'][$k - 7]);
-                } elseif ($k >= 5) {
+                if ($desfecho === 'aprovar') {
                     Vendas::aprovar($vid);
+                } elseif ($desfecho !== null) {
+                    Vendas::perder($vid, $desfecho);
                 }
             }
 
             // Orçamento empresarial do ano (vigente) e metas de vendas.
             $ano = (int) date('Y');
             $versao = DB::insert('orcamentos_versoes', ['empresa_id' => $raiz, 'ano' => $ano, 'nome' => 'Orçamento ' . $ano . ' (demonstração)', 'status' => 'RASCUNHO', 'criado_por' => $adminId]);
-            $valores = [];
             $orc = [
-                ['1.1', '2.1', 9_000_000], ['3.1', '2.1', 4_900_000], ['4.1', '2.1', 250_000], ['4.2', '2.1', 150_000],
-                ['5.2.1', '1', 380_000], ['5.2.2', '1', 45_000], ['5.2.2', '3.2', 30_000], ['5.2.3', '1', 10_000], ['5.3.1', '1', 25_000],
-                ['5.3.2', '1', 40_000], ['5.3.3', '4', 85_000], ['5.1.1', '2.1', 686_000], ['5.1.1', '3.1', 294_000],
-                ['5.1.2', '2.1', 185_500], ['5.1.2', '3.1', 79_500], ['5.1.4', '2.1', 130_200], ['5.1.4', '3.1', 55_800],
-                ['5.1.3', '1', 500_000], ['5.4.1', '2.1', 60_000], ['5.4.1', '2.2', 60_000],
+                ['1.1', '2.1', 15_500_000], ['1.2', '2.2', 3_200_000],
+                ['3.4', '3.2', 1_650_000], ['3.4', '3.3', 750_000], ['3.4', '3.5', 600_000],
+                ['3.5', '3.2', 1_200_000], ['3.6', '3.2', 480_000], ['3.6', '3.5', 120_000],
+                ['4.1', '2.1', 310_000], ['4.1', '2.2', 96_000],
+                ['5.2.1', '1', 360_000], ['5.2.1', '3.2', 480_000], ['5.2.1', '3.5', 360_000],
+                ['5.2.2', '3.2', 520_000], ['5.2.2', '3.3', 400_000], ['5.2.2', '4', 230_000],
+                ['5.2.3', '1', 100_000], ['5.3.1', '1', 50_000], ['5.3.2', '3.1', 292_500], ['5.3.2', '1', 97_500], ['5.3.3', '1', 220_000],
+                ['5.1.3', '1', 1_200_000], ['5.4.1', '2.1', 250_000], ['5.3.5', '4', 150_000],
             ];
+            foreach ([['5.1.1', 5_200_000], ['5.1.2', 1_400_000], ['5.1.4', 800_000]] as [$conta, $total]) {
+                foreach (Dec::allocate($total, array_column($folha, 1)) as $i => $parte) {
+                    $orc[] = [$conta, $folha[$i][0], $parte];
+                }
+            }
+            $valores = [];
             $mesInicial = (int) date('Y', (int) strtotime($inicioData)) === $ano ? (int) date('n', (int) strtotime($inicioData)) : 1;
             foreach ($orc as [$conta, $ccod, $valor]) {
                 for ($m = $mesInicial; $m <= 12; $m++) {
@@ -553,84 +871,95 @@ final class Seeds
             Orcamento::aprovarVersao($versao);
             for ($m = -2; $m <= 1; $m++) {
                 $t = (int) strtotime(date('Y-m-01') . " $m months");
-                DB::exec('INSERT IGNORE INTO metas_vendas (empresa_id, vendedor_id, ano, mes, valor_meta, demo) VALUES (?, NULL, ?, ?, ?, 1)', [$empresaId, (int) date('Y', $t), (int) date('n', $t), '90000.00']);
-                foreach (array_slice($vendedores, 1) as $vid) {
-                    DB::exec('INSERT IGNORE INTO metas_vendas (empresa_id, vendedor_id, ano, mes, valor_meta, demo) VALUES (?, ?, ?, ?, ?, 1)', [$empresaId, $vid, (int) date('Y', $t), (int) date('n', $t), '30000.00']);
+                DB::exec('INSERT IGNORE INTO metas_vendas (empresa_id, vendedor_id, ano, mes, valor_meta, demo) VALUES (?, NULL, ?, ?, ?, 1)', [$empresaId, (int) date('Y', $t), (int) date('n', $t), '200000.00']);
+                foreach ([[1, '150000.00'], [2, '40000.00']] as [$vi, $meta]) {
+                    DB::exec('INSERT IGNORE INTO metas_vendas (empresa_id, vendedor_id, ano, mes, valor_meta, demo) VALUES (?, ?, ?, ?, ?, 1)', [$empresaId, $vendedores[$vi], (int) date('Y', $t), (int) date('n', $t), $meta]);
                 }
             }
 
-            // Funil do CRM
+            // Funil do CRM (pedidos de cotação de moldes e serviços)
             $etapas = array_map('intval', DB::col('SELECT id FROM crm_etapas ORDER BY ordem'));
+            $oportunidades = [];
             foreach ([
-                ['Reforma do galpão — kit de ferramentas', 0, 0, 1_850_000], ['Troca de EPIs da equipe (40 colaboradores)', 3, 1, 640_000],
-                ['Contrato de manutenção de ferramentas', 4, 2, 960_000], ['Abertura de obra — fixação e consumíveis', 0, 2, 420_000],
-                ['Marcenaria — renovação de serras', 1, 3, 780_000], ['Condomínio — kit manutenção predial', 3, 0, 310_000],
-            ] as $i => [$titulo, $cli, $etapa, $valor]) {
-                DB::insert('oportunidades', [
-                    'empresa_id' => $empresaId, 'titulo' => $titulo, 'parceiro_id' => $clientesPj[$cli], 'responsavel_id' => $vendedores[1 + ($i % 2)],
+                ['Molde 4 cavidades — tampa flip-top 28 mm', 7, 2, 12_800_000, 'Prospecção ativa'],
+                ['Estampo progressivo — suporte de para-choque', 1, 3, 9_600_000, 'Cliente da carteira'],
+                ['Molde família — gabinete de liquidificador', 3, 1, 18_500_000, 'Indicação'],
+                ['Contrato anual de manutenção preventiva de moldes', 0, 3, 7_200_000, 'Cliente da carteira'],
+                ['Dispositivo de controle — painel de porta', 1, 0, 1_850_000, 'Feira/evento'],
+                ['Molde 8 cavidades — pote 250 ml', 4, 2, 14_200_000, 'Indicação'],
+                ['Alteração de engenharia — molde de brinquedo', 6, 1, 1_480_000, 'LinkedIn'],
+            ] as $i => [$titulo, $cli, $etapa, $valor, $origem]) {
+                $oportunidades[] = DB::insert('oportunidades', [
+                    'empresa_id' => $empresaId, 'titulo' => $titulo, 'parceiro_id' => $clientes[$cli], 'responsavel_id' => $vendedores[$i === 3 ? 2 : 1],
                     'etapa_id' => $etapas[min($etapa, count($etapas) - 1)], 'valor_estimado' => Dec::money($valor),
-                    'previsao_fechamento' => $dia(mt_rand(5, 40)), 'origem' => 'Prospecção', 'ordem' => $i, 'demo' => 1, 'criado_por' => $adminId,
+                    'previsao_fechamento' => $dia(mt_rand(7, 60)), 'origem' => $origem, 'ordem' => $i, 'demo' => 1, 'criado_por' => $adminId,
+                ]);
+            }
+            foreach ([
+                [2, 'VISITA', 'Visita técnica: conhecer a injetora e o produto final', 2, false],
+                [0, 'EMAIL', 'Enviar proposta revisada com aço H13 nas cavidades', 1, false],
+                [1, 'REUNIAO', 'Reunião de negociação com compras e engenharia', 3, false],
+                [5, 'LIGACAO', 'Confirmar volume anual e material (PP) para dimensionar o molde', -2, true],
+                [3, 'TAREFA', 'Levantar histórico de manutenções dos moldes do cliente', -1, true],
+            ] as [$oi, $tipo, $titulo, $off, $feita]) {
+                DB::insert('atividades', [
+                    'empresa_id' => $empresaId, 'oportunidade_id' => $oportunidades[$oi], 'parceiro_id' => DB::val('SELECT parceiro_id FROM oportunidades WHERE id = ?', [$oportunidades[$oi]]),
+                    'tipo' => $tipo, 'titulo' => $titulo, 'vencimento' => $dia($off) . ' 10:00:00', 'concluida_em' => $feita ? $dia($off) . ' 16:00:00' : null,
+                    'responsavel_id' => $vendedores[1], 'criado_por' => $adminId,
                 ]);
             }
 
-            // Depreciação dos meses já encerrados
-            Patrimonio::depreciarPendentes();
-            Audit::record('empresas_unidades', $empresaId, 'DADOS_DEMONSTRACAO', null, ['carregados' => true], 'Dados fictícios de demonstração carregados na instalação', $empresaId);
-        });
-    }
-
-    private static function vendaDemo(int $empresaId, string $data, int $off, array $produtos, array $servicos, array $pj, array $pf, array $vendedores, callable $forma, int $banco, int $deposito): void
-    {
-        $r = mt_rand(1, 100);
-        $pjVenda = $r <= 25;
-        $cliente = $pjVenda ? $pj[mt_rand(0, count($pj) - 1)] : (mt_rand(1, 100) <= 55 ? $pf[mt_rand(0, count($pf) - 1)] : null);
-        $nItens = mt_rand(1, $pjVenda ? 5 : 3);
-        $itens = [];
-        $usados = [];
-        $somaPeso = array_sum(array_map(static fn (array $p): int => $p['peso'], $produtos));
-        for ($k = 0; $k < $nItens; $k++) {
-            $alvo = mt_rand(1, $somaPeso);
-            foreach ($produtos as $i => $p) {
-                $alvo -= $p['peso'];
-                if ($alvo <= 0) {
-                    break;
+            // Controle de ferramentas: instrumentos emprestados à equipe e manutenção das máquinas.
+            foreach ([
+                ['DEMO-PAT-010', 0, -2, 5, null, 'Ajuste do molde ref. TP-412 na bancada'],
+                ['DEMO-PAT-012', 2, -6, -1, null, 'Centragem de postiços na usinagem'],
+                ['DEMO-PAT-015', 1, -4, 3, null, 'Polimento das cavidades do molde ref. PT-208'],
+                ['DEMO-PAT-011', 7, -12, -9, -9, 'Inspeção dimensional do try-out'],
+                ['DEMO-PAT-014', 1, -20, -18, -17, 'Montagem do molde ref. CX-155'],
+            ] as [$codigo, $ci, $retirada, $previsao, $devolucao, $obs]) {
+                DB::insert('emprestimos', [
+                    'bem_id' => $bens[$codigo], 'colaborador_id' => $colaboradores[$ci], 'retirada_em' => $dia($retirada) . ' 07:40:00',
+                    'previsao_devolucao' => $dia($previsao) . ' 17:00:00', 'devolvido_em' => $devolucao !== null ? $dia($devolucao) . ' 16:30:00' : null,
+                    'condicao_retirada' => 'BOM', 'condicao_devolucao' => $devolucao !== null ? 'BOM' : null, 'observacao' => $obs,
+                    'criado_por' => $adminId, 'recebido_por' => $devolucao !== null ? $adminId : null,
+                ]);
+                if ($devolucao === null) {
+                    DB::exec("UPDATE bens SET status = 'EMPRESTADO' WHERE id = ?", [$bens[$codigo]]);
                 }
             }
-            if (isset($usados[$i])) {
-                continue;
-            }
-            $usados[$i] = true;
-            $saldo = Estoque::saldo($p['id'], $deposito)['disponivel'];
-            $qtd = ($pjVenda ? mt_rand(2, 8) : mt_rand(1, 3)) * 1000;
-            if ($p['kg']) {
-                $qtd = mt_rand(500, 3000);
-            }
-            if ($saldo < $qtd) {
-                continue;
-            }
-            $itens[] = ['produto_id' => $p['id'], 'quantidade' => $qtd, 'desconto_percentual' => $pjVenda && mt_rand(0, 2) === 0 ? 50000 : 0];
-        }
-        if (mt_rand(1, 100) <= 6) {
-            $itens[] = ['produto_id' => $servicos[mt_rand(0, 1)], 'quantidade' => 1000];
-        }
-        if (!$itens) {
-            return;
-        }
-        $vendedor = $pjVenda ? $vendedores[2] : $vendedores[mt_rand(0, 1)];
-        $vid = Vendas::salvar(null, ['tipo' => 'PEDIDO', 'cliente_id' => $cliente, 'vendedor_id' => $vendedor, 'deposito_id' => $deposito, 'data_emissao' => $data, 'itens' => $itens, 'demo' => 1]);
-        $total = Dec::cents((string) DB::val('SELECT total FROM vendas WHERE id = ?', [$vid]));
-        $p = mt_rand(1, 100);
-        if ($cliente === null) {
-            $parcelas = [['forma_pagamento_id' => $p <= 45 ? $forma('PIX') : ($p <= 70 ? $forma('DINHEIRO') : ($p <= 85 ? $forma('CARTAO_DEBITO') : $forma('CARTAO_CREDITO'))), 'valor' => $total, 'parcelas' => 1]];
-        } elseif ($pjVenda) {
-            $parcelas = $p <= 70 ? [['forma_pagamento_id' => $forma('BOLETO'), 'valor' => $total, 'parcelas' => $total > 150_000 ? 2 : 1]] : [['forma_pagamento_id' => $forma('PIX'), 'valor' => $total]];
-        } else {
-            $parcelas = [['forma_pagamento_id' => $p <= 35 ? $forma('PIX') : ($p <= 50 ? $forma('DINHEIRO') : ($p <= 65 ? $forma('CARTAO_DEBITO') : $forma('CARTAO_CREDITO'))), 'valor' => $total, 'parcelas' => $total > 30_000 ? mt_rand(1, 3) : 1]];
-        }
-        Vendas::faturar($vid, ['data' => $data, 'parcelas' => $parcelas]);
-        if ($off < -3 && mt_rand(1, 100) <= 70) {
-            Vendas::entregar($vid);
-        }
+            $manutencao = static function (string $codigo, string $tipo, string $descricao, int $inicioOff, ?int $fimOff, int $custo, ?int $proxima, int $forn)
+                use ($bens, $empresaId, $dia, $pc, $cc, $banco, $hoje, $adminId): void {
+                $lanc = null;
+                if ($fimOff !== null && $custo > 0) {
+                    $ccBem = (int) DB::val('SELECT centro_custo_id FROM bens WHERE id = ?', [$bens[$codigo]]);
+                    $venc = $dia($fimOff + 14);
+                    $lanc = Titulos::criar([
+                        'empresa_id' => $empresaId, 'tipo' => 'PAGAR', 'descricao' => 'Manutenção ' . mb_strtolower($tipo) . ' — ' . $descricao, 'plano_conta_id' => $pc('5.3.5'),
+                        'valor_total' => $custo, 'data_competencia' => $dia($fimOff), 'data_vencimento' => $venc, 'parceiro_id' => $forn,
+                        'rateio' => [['centro_custo_id' => $ccBem ?: $cc('4'), 'percentual' => 1_000_000]], 'demo' => 1,
+                    ], false);
+                    if ($venc <= $hoje) {
+                        Titulos::baixar($lanc, ['data_pagamento' => $venc, 'conta_financeira_id' => $banco]);
+                    }
+                }
+                DB::insert('manutencoes', [
+                    'bem_id' => $bens[$codigo], 'tipo' => $tipo, 'descricao' => $descricao, 'fornecedor_id' => $forn, 'data_inicio' => $dia($inicioOff),
+                    'data_fim' => $fimOff !== null ? $dia($fimOff) : null, 'custo' => Dec::money($custo), 'lancamento_id' => $lanc,
+                    'proxima_preventiva' => $proxima !== null ? $dia($proxima) : null, 'status' => $fimOff !== null ? 'CONCLUIDA' : 'ABERTA', 'criado_por' => $adminId,
+                ]);
+                if ($fimOff === null) {
+                    DB::exec("UPDATE bens SET status = 'EM_MANUTENCAO' WHERE id = ?", [$bens[$codigo]]);
+                }
+            };
+            $manutencao('DEMO-PAT-001', 'PREVENTIVA', 'Troca de óleo do cabeçote, lubrificação dos fusos e verificação de folgas', -42, -41, 185_000, 48, $fornecedores[5]);
+            $manutencao('DEMO-PAT-009', 'PREVENTIVA', 'Troca de filtros e separador ar/óleo do compressor', -75, -75, 98_000, -5, $fornecedores[5]);
+            $manutencao('DEMO-PAT-002', 'CORRETIVA', 'Substituição da bomba do dielétrico', -30, -28, 264_000, null, $fornecedores[5]);
+            $manutencao('DEMO-PAT-003', 'CORRETIVA', 'Troca do conjunto de guias diamantadas e ajuste de tensão do fio', -1, null, 0, null, $fornecedores[5]);
+
+            // Depreciação dos meses já encerrados
+            Patrimonio::depreciarPendentes();
+            Audit::record('empresas_unidades', $empresaId, 'DADOS_DEMONSTRACAO', null, ['carregados' => true, 'segmento' => 'ferramentaria'], 'Dados fictícios de demonstração (ferramentaria) carregados na instalação', $empresaId);
+        });
     }
 
     /**
@@ -672,6 +1001,7 @@ final class Seeds
             $produtos = $sel('SELECT id FROM produtos WHERE demo = 1');
             $parceiros = $sel('SELECT id FROM parceiros WHERE demo = 1');
             $bens = $sel('SELECT id FROM bens WHERE demo = 1');
+            $colaboradores = $sel('SELECT id FROM colaboradores WHERE demo = 1');
             $oport = $sel('SELECT id FROM oportunidades WHERE demo = 1');
             $transf = $sel('SELECT id FROM transferencias WHERE demo = 1');
             if ($transf) {
@@ -720,7 +1050,7 @@ final class Seeds
             }
 
             $n = ['vendas' => count($vendas), 'compras' => count($compras), 'lancamentos' => count($lanc), 'produtos' => count($produtos),
-                'parceiros' => count($parceiros), 'bens' => count($bens), 'oportunidades' => count($oport), 'transferencias' => count($transf)];
+                'parceiros' => count($parceiros), 'bens' => count($bens), 'colaboradores' => count($colaboradores), 'oportunidades' => count($oport), 'transferencias' => count($transf)];
 
             // NF-e de homologação (sem validade fiscal) emitidas com dados de demonstração
             $nfes = array_merge($sel('SELECT id FROM nfes WHERE venda_id IN (%s)', $vendas ?: [0]), $sel('SELECT id FROM nfes WHERE destinatario_id IN (%s)', $parceiros ?: [0]));
@@ -781,8 +1111,8 @@ final class Seeds
                 $run('DELETE FROM estoque_saldos WHERE produto_id IN (%s)', $produtos);
                 $run('DELETE FROM inventarios_itens WHERE produto_id IN (%s)', $produtos);
                 $run('DELETE FROM produtos WHERE id IN (%s)', $produtos); // preços e fornecedores em cascata
-                DB::exec("DELETE c FROM categorias_produto c LEFT JOIN produtos p ON p.categoria_id = c.id LEFT JOIN categorias_produto f ON f.parent_id = c.id
-                          WHERE p.id IS NULL AND f.id IS NULL AND c.nome IN ('Ferramentas elétricas','Ferramentas manuais','EPI — proteção individual','Fixação','Acessórios e consumíveis','Serviços')");
+                DB::exec('DELETE c FROM categorias_produto c LEFT JOIN produtos p ON p.categoria_id = c.id LEFT JOIN categorias_produto f ON f.parent_id = c.id
+                          WHERE p.id IS NULL AND f.id IS NULL AND c.nome IN (' . DB::in(self::CATEGORIAS_DEMO) . ')', self::CATEGORIAS_DEMO);
             }
             // Patrimônio
             if ($bens) {
@@ -790,6 +1120,10 @@ final class Seeds
                 $run('DELETE FROM manutencoes WHERE bem_id IN (%s)', $bens);
                 $run('DELETE FROM depreciacoes WHERE bem_id IN (%s)', $bens);
                 $run('DELETE FROM bens WHERE id IN (%s)', $bens);
+            }
+            if ($colaboradores) {
+                $run('DELETE FROM emprestimos WHERE colaborador_id IN (%s)', $colaboradores);
+                $run('DELETE FROM colaboradores WHERE id IN (%s)', $colaboradores);
             }
             if ($parceiros) {
                 $run('UPDATE bens SET fornecedor_id = NULL WHERE fornecedor_id IN (%s)', $parceiros);
