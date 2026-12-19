@@ -592,27 +592,107 @@ final class Dre
                 $out[] = $linha($r, (string) $r['data_competencia'], $sinalResultado($r) * Dec::cents((string) $r['rv']), 'l' . $r['id']);
             }
         }
-        $whereQ = str_replace('l.empresa_id IN', 'q.empresa_id IN', $where);
-        $rows = DB::all(
-            "SELECT $sel, q.id AS liq_id, q.data_pagamento, q.sinal AS liq_sinal, q.valor AS liq_valor
-             FROM lancamentos_liquidacoes q JOIN lancamentos l ON l.id = q.lancamento_id JOIN lancamentos_rateio r ON r.lancamento_id = l.id
-             JOIN plano_contas pc ON pc.id = l.plano_conta_id JOIN centros_custo cc ON cc.id = r.centro_custo_id LEFT JOIN parceiros p ON p.id = l.parceiro_id
-             $whereQ AND q.data_pagamento BETWEEN ? AND ? ORDER BY q.id, r.id",
-            array_merge($params, [$f['de'], $f['ate']])
-        );
-        $porLiq = [];
-        foreach ($rows as $r) {
-            $porLiq[(int) $r['liq_id']][] = $r;
+        foreach (self::baixasCaixa($empresas, $f['de'], $f['ate']) as $b) {
+            if ($contaId !== null && $b['conta'] !== $contaId) {
+                continue;
+            }
+            if ($filtrar($b)) {
+                $out[] = $linha($b, (string) $b['data_pagamento'], $b['valor'], 'q' . $b['liq_id'] . '-' . $b['conta'], (int) $b['liq_id']);
+            }
         }
-        foreach ($porLiq as $liq => $partes) {
-            $p0 = $partes[0];
-            $principal = ($p0['natureza'] === 'C' ? 1 : -1) * (int) $p0['liq_sinal'] * Dec::cents((string) $p0['liq_valor']);
-            $pesos = array_map(static fn (array $r): int => Dec::cents((string) $r['rv']), $partes);
-            $vals = array_sum($pesos) > 0 ? Dec::allocate($principal, $pesos) : array_fill(0, count($partes), 0);
-            foreach ($partes as $i => $r) {
-                if ($vals[$i] !== 0 && $filtrar($r)) {
-                    $out[] = $linha($r, (string) $r['data_pagamento'], $vals[$i], 'q' . $liq, $liq);
+        return $out;
+    }
+
+    /** Contas patrimoniais cujo pagamento/recebimento representa resultado no regime de caixa → papel da conta de resultado. */
+    public const CAIXA_PATRIMONIAIS = [
+        'estoque_compras' => ['materia_prima', 'cmv'],
+        'impostos_recolher' => ['impostos_vendas'],
+        'comissoes_pagar' => ['comissoes'],
+    ];
+
+    /**
+     * Baixas do período convertidas em linhas de resultado (regime de caixa), já divididas por conta e centro:
+     * - títulos em conta de resultado: o principal baixado pelo rateio do título;
+     * - recebimentos de vendas (conta "clientes"): o principal pela composição da receita da venda (produtos × serviços);
+     * - pagamentos de compras para estoque, impostos e comissões a recolher: na conta de resultado correspondente
+     *   (CAIXA_PATRIMONIAIS); empréstimos, aportes e distribuição de lucros ficam fora (são financiamento, não resultado).
+     * @param list<int> $empresas
+     * @return list<array<string,mixed>>
+     */
+    private static function baixasCaixa(array $empresas, string $de, string $ate): array
+    {
+        $rows = DB::all(
+            "SELECT q.id AS liq_id, q.data_pagamento, q.sinal AS liq_sinal, q.valor AS liq_valor, l.id, l.tipo, l.natureza, l.sinal, l.estorno_de_id,
+                    l.descricao, l.documento, l.origem, l.origem_id, l.status, l.plano_conta_id, pc.tipo AS pc_tipo, pc.papel, p.nome AS parceiro
+             FROM lancamentos_liquidacoes q JOIN lancamentos l ON l.id = q.lancamento_id JOIN plano_contas pc ON pc.id = l.plano_conta_id
+             LEFT JOIN parceiros p ON p.id = l.parceiro_id
+             WHERE q.empresa_id IN (" . DB::in($empresas) . ') AND q.data_pagamento BETWEEN ? AND ? ORDER BY q.data_pagamento, q.id',
+            array_merge($empresas, [$de, $ate])
+        );
+        if (!$rows) {
+            return [];
+        }
+        $ids = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['id'], $rows)));
+        $rateios = [];
+        foreach (DB::all('SELECT r.lancamento_id, r.centro_custo_id, r.unidade_id, r.valor, cc.codigo AS cc_codigo, cc.nome AS cc_nome FROM lancamentos_rateio r
+                          JOIN centros_custo cc ON cc.id = r.centro_custo_id WHERE r.lancamento_id IN (' . DB::in($ids) . ') ORDER BY r.id', $ids) as $r) {
+            $rateios[(int) $r['lancamento_id']][] = $r;
+        }
+        $vendas = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['origem_id'],
+            array_filter($rows, static fn (array $r): bool => $r['papel'] === 'clientes' && $r['origem'] === 'VENDA' && $r['origem_id'] !== null))));
+        $receitas = [];
+        if ($vendas) {
+            foreach (DB::all("SELECT l.origem_id, l.plano_conta_id, r.centro_custo_id, r.unidade_id, r.valor, cc.codigo AS cc_codigo, cc.nome AS cc_nome
+                              FROM lancamentos l JOIN plano_contas pc ON pc.id = l.plano_conta_id JOIN lancamentos_rateio r ON r.lancamento_id = l.id
+                              JOIN centros_custo cc ON cc.id = r.centro_custo_id
+                              WHERE l.origem = 'VENDA' AND l.origem_id IN (" . DB::in($vendas) . ") AND l.tipo = 'PROVISAO' AND l.natureza = 'C'
+                                AND l.sinal = 1 AND l.status <> 'CANCELADO' AND pc.tipo = 'RECEITA' ORDER BY l.id, r.id", $vendas) as $r) {
+                $receitas[(int) $r['origem_id']][] = $r;
+            }
+        }
+        $mapa = [];
+        foreach (self::CAIXA_PATRIMONIAIS as $papel => $destinos) {
+            foreach ($destinos as $d) {
+                if (($id = PlanoContas::papelOuNull($d)) !== null) {
+                    $mapa[$papel] = $id;
+                    break;
                 }
+            }
+        }
+        $semCentro = ['centro_custo_id' => 0, 'unidade_id' => null, 'cc_codigo' => '—', 'cc_nome' => 'sem rateio'];
+        $out = [];
+        foreach ($rows as $q) {
+            $partes = [];
+            if ($q['pc_tipo'] !== 'PATRIMONIAL') {
+                foreach ($rateios[(int) $q['id']] ?? [] as $r) {
+                    $partes[] = $r + ['conta' => (int) $q['plano_conta_id']];
+                }
+            } elseif ($q['papel'] === 'clientes' && $q['origem'] === 'VENDA' && isset($receitas[(int) $q['origem_id']])) {
+                foreach ($receitas[(int) $q['origem_id']] as $r) {
+                    $partes[] = $r + ['conta' => (int) $r['plano_conta_id']];
+                }
+            } elseif (isset($mapa[(string) $q['papel']])) {
+                foreach ($rateios[(int) $q['id']] ?? [$semCentro + ['valor' => '1']] as $r) {
+                    $partes[] = $r + ['conta' => $mapa[(string) $q['papel']]];
+                }
+            }
+            if (!$partes) {
+                continue;
+            }
+            $principal = ($q['natureza'] === 'C' ? 1 : -1) * (int) $q['liq_sinal'] * Dec::cents((string) $q['liq_valor']);
+            $pesos = array_map(static fn (array $r): int => max(0, Dec::cents((string) $r['valor'])), $partes);
+            if (array_sum($pesos) <= 0) {
+                continue;
+            }
+            $vals = Dec::allocate($principal, $pesos);
+            foreach ($partes as $i => $r) {
+                if ($vals[$i] === 0) {
+                    continue;
+                }
+                $out[] = array_merge($q, [
+                    'plano_conta_id' => $r['conta'], 'conta' => $r['conta'], 'centro_custo_id' => (int) $r['centro_custo_id'], 'unidade_id' => $r['unidade_id'],
+                    'cc_codigo' => $r['cc_codigo'], 'cc_nome' => $r['cc_nome'], 'valor' => $vals[$i],
+                ]);
             }
         }
         return $out;

@@ -65,7 +65,7 @@ final class Tela
     /** @param array<string,mixed> $t */
     public static function aberto(array $t): bool
     {
-        return in_array($t['status'], ['ABERTO', 'PARCIAL'], true) && !(int) $t['estornado'] && (int) $t['sinal'] === 1;
+        return in_array($t['status'], ['ABERTO', 'PARCIAL'], true) && !(int) ($t['estornado'] ?? 0) && (int) ($t['sinal'] ?? 1) === 1;
     }
 
     /** Só em aberto e sem baixa (mesma regra de Titulos::editar). @param array<string,mixed> $t */

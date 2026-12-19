@@ -59,7 +59,7 @@ final class Empresas
             }
             $ieIn = strtoupper(trim((string) ($in['ie'] ?? '')));
             $ie = $ieIn === 'ISENTO' ? 'ISENTO' : (preg_replace('/\D/', '', $ieIn) ?? '');
-            if ($ie !== '' && !Configuracao::ieValida($ie)) {
+            if ($ieIn !== '' && ($ie === '' || preg_match('/[A-Z]/', $ieIn) && $ie !== 'ISENTO' || !Configuracao::ieValida($ie))) {
                 $e['ie'] = 'Inscrição estadual: só números (2 a 14 dígitos) ou ISENTO.';
             }
             $crt = (int) ($in['crt'] ?? 0);

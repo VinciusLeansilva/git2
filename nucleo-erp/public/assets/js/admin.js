@@ -1,6 +1,67 @@
 /* Administração — matriz de permissões dos perfis (marcar grupo inteiro, contagem). Sem dependências. */
 (function () {
   'use strict';
+  // Configurações: seletor de cor sincronizado com o campo #RRGGBB.
+  document.querySelectorAll('[data-cor-para]').forEach((picker) => {
+    const campo = document.querySelector(picker.dataset.corPara);
+    if (!campo) return;
+    picker.addEventListener('input', () => { campo.value = picker.value; });
+    campo.addEventListener('input', () => { if (/^#[0-9a-f]{6}$/i.test(campo.value)) picker.value = campo.value; });
+  });
+
+  // Auditoria: verificação da cadeia em blocos, com progresso.
+  const btnCadeia = document.querySelector('[data-cadeia-verificar]');
+  if (btnCadeia && window.erp) {
+    const box = btnCadeia.closest('[data-cadeia]');
+    const titulo = box.querySelector('[data-cadeia-titulo]');
+    const texto = box.querySelector('[data-cadeia-texto]');
+    const barra = box.querySelector('[data-cadeia-barra]');
+    const prog = box.querySelector('[data-cadeia-progresso]');
+    const icone = box.querySelector('[data-cadeia-icone]');
+    const fmt = (n) => Number(n).toLocaleString('pt-BR');
+    btnCadeia.addEventListener('click', async () => {
+      btnCadeia.disabled = true;
+      barra.hidden = false;
+      titulo.classList.remove('text-bad');
+      titulo.textContent = 'Verificando a cadeia…';
+      let desde = 1; let feitos = 0;
+      try {
+        for (;;) {
+          const { resultado: r } = await window.erp.api(btnCadeia.dataset.url, { method: 'POST', body: { desde } });
+          feitos += r.verificados;
+          const pct = r.total ? Math.min(100, Math.round((feitos * 100) / r.total)) : 100;
+          prog.style.width = pct + '%';
+          barra.setAttribute('aria-valuenow', String(pct));
+          texto.textContent = fmt(feitos) + ' de ' + fmt(r.total) + ' registros conferidos…';
+          if (r.concluido) {
+            icone.className = icone.className.replace(/bg-\S+-soft|bg-canvas|text-good|text-bad|text-ink-muted/g, '').trim() + (r.ok ? ' bg-good-soft text-good' : ' bg-bad-soft text-bad');
+            if (r.ok) {
+              titulo.textContent = 'Cadeia íntegra';
+              texto.textContent = fmt(r.verificados_total || feitos) + ' registros conferidos agora. Nenhuma alteração, inclusão ou exclusão fora do sistema.';
+              window.erp.toast('success', 'Trilha de auditoria íntegra.');
+            } else {
+              titulo.classList.add('text-bad');
+              titulo.textContent = 'Cadeia DIVERGENTE — primeiro problema no registro nº ' + r.primeiro_erro;
+              texto.innerHTML = '';
+              texto.append(document.createTextNode((r.detalhe || '') + ' '));
+              const a = document.createElement('a');
+              a.className = 'link'; a.href = btnCadeia.dataset.detalhe + r.primeiro_erro; a.textContent = 'Abrir o registro';
+              texto.append(a);
+              window.erp.toast('error', 'A trilha de auditoria foi adulterada a partir do registro nº ' + r.primeiro_erro + '.');
+            }
+            break;
+          }
+          desde = r.proximo;
+        }
+      } catch (e) {
+        titulo.textContent = 'Não foi possível concluir a verificação';
+        texto.textContent = e.message + ' Tente de novo.';
+      } finally {
+        btnCadeia.disabled = false;
+      }
+    });
+  }
+
   const form = document.querySelector('[data-matriz]');
   if (!form) return;
   const perms = () => Array.from(form.querySelectorAll('[data-matriz-perm]'));

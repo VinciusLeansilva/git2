@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use Erp\Core\Router;
+use Erp\Http\Admin\AuditoriaController as A;
+use Erp\Http\Admin\ConfiguracoesController as C;
+use Erp\Http\Admin\EmpresasController as E;
 use Erp\Http\Admin\PerfisController as P;
 use Erp\Http\Admin\UsuariosController as U;
 
@@ -29,4 +32,25 @@ return static function (Router $r): void {
     $r->post('/admin/perfis/{codigo:[A-Z][A-Z0-9_]{1,39}}', [P::class, 'atualizar'], $perm);
     $r->post('/admin/perfis/{codigo:[A-Z][A-Z0-9_]{1,39}}/duplicar', [P::class, 'duplicar'], $perm);
     $r->post('/admin/perfis/{codigo:[A-Z][A-Z0-9_]{1,39}}/excluir', [P::class, 'excluir'], $perm);
+
+    $emp = ['perm' => 'admin.empresas'];
+    $r->get('/admin/empresas', [E::class, 'index'], $emp);
+    $r->get('/admin/empresas/novo', [E::class, 'novo'], $emp);
+    $r->post('/admin/empresas', [E::class, 'criar'], $emp);
+    $r->get('/admin/empresas/{id:\d+}', [E::class, 'editar'], $emp);
+    $r->post('/admin/empresas/{id:\d+}', [E::class, 'atualizar'], $emp);
+    $r->post('/admin/empresas/{id:\d+}/inativar', [E::class, 'inativar'], $emp);
+    $r->post('/admin/empresas/{id:\d+}/reativar', [E::class, 'reativar'], $emp);
+
+    $cfg = ['perm' => 'admin.configuracoes'];
+    $r->get('/admin/configuracoes', [C::class, 'index'], $cfg);
+    $r->post('/admin/configuracoes/email/testar', [C::class, 'testarEmail'], $cfg);
+    $r->post('/admin/configuracoes/remover-demonstracao', [C::class, 'removerDemonstracao'], $cfg);
+    $r->post('/admin/configuracoes/{secao:gerais|vendas|orcamento|seguranca|email}', [C::class, 'salvar'], $cfg);
+
+    $aud = ['perm' => 'admin.auditoria'];
+    $r->get('/admin/auditoria', [A::class, 'index'], $aud);
+    $r->get('/admin/auditoria/exportar.csv', [A::class, 'exportar'], $aud);
+    $r->get('/admin/auditoria/{id:\d+}', [A::class, 'ver'], $aud);
+    $r->post('/admin/auditoria/verificar', [A::class, 'verificar'], $aud);
 };
