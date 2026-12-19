@@ -22,6 +22,7 @@ return static function (Router $r): void {
     $r->get('/vendas/{id:\d+}', [V::class, 'ver'], ['perm' => 'vendas.ver']);
     $r->get('/vendas/{id:\d+}/imprimir', [V::class, 'imprimir'], ['perm' => 'vendas.ver']);
     $r->post('/vendas/{id:\d+}/aprovar', [V::class, 'aprovar'], ['perm' => 'vendas.criar']);
+    $r->post('/vendas/{id:\d+}/faturar', [V::class, 'faturar'], ['perm' => 'vendas.faturar']);
     $r->post('/vendas/{id:\d+}/entregar', [V::class, 'entregar'], ['perm' => 'vendas.faturar']);
     $r->post('/vendas/{id:\d+}/duplicar', [V::class, 'duplicar'], ['perm' => 'vendas.criar']);
     $r->post('/vendas/{id:\d+}/perder', [V::class, 'perder'], ['perm' => 'vendas.criar']);

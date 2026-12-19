@@ -392,9 +392,117 @@
     somaParcelas();
   }
 
+
+  /* ---------------- Importação de XML: envio (arrastar e soltar) ---------------- */
+  function initUpload(form) {
+    const input = $('input[type=file]', form);
+    const zona = $('[data-dropzone]', form);
+    const rotulo = $('[data-arquivos]', form);
+    const mostrar = () => {
+      const n = input.files.length;
+      rotulo.textContent = n === 0 ? '' : n === 1 ? input.files[0].name : n + ' arquivos selecionados';
+    };
+    input.addEventListener('change', mostrar);
+    ['dragenter', 'dragover'].forEach((ev) => zona.addEventListener(ev, (e) => { e.preventDefault(); zona.classList.add('border-brand-500', 'bg-canvas'); }));
+    ['dragleave', 'drop'].forEach((ev) => zona.addEventListener(ev, (e) => { e.preventDefault(); zona.classList.remove('border-brand-500', 'bg-canvas'); }));
+    zona.addEventListener('drop', (e) => {
+      const xmls = Array.from(e.dataTransfer.files).filter((f) => /\.xml$/i.test(f.name));
+      if (!xmls.length) { erp().toast('error', 'Solte arquivos .xml da NF-e (o PDF/DANFE não serve).'); return; }
+      const dt = new DataTransfer();
+      xmls.forEach((f) => dt.items.add(f));
+      input.files = dt.files;
+      mostrar();
+    });
+  }
+
+  /* ---------------- Importação de XML: conferência dos itens ---------------- */
+  function initConferencia(form) {
+    const E = erp();
+    const num = E.num;
+    const destino = $('[data-destino]', form);
+    const resumo = $('[data-resumo-destino]', form);
+    const linhas = $$('[data-item-nfe]', form);
+    const produto = (li) => { try { return JSON.parse(li.dataset.produto || 'null'); } catch (e) { return null; } };
+    const estoqueDe = (li) => {
+      if ($('[data-novo]', li).checked) return $('[data-novo-tipo]', li).value === 'PRODUTO';
+      const p = produto(li);
+      return p ? p.tipo === 'PRODUTO' && Number(p.controla_estoque) === 1 : null;
+    };
+    const unidadeDe = (li) => ($('[data-novo]', li).checked ? $('[data-novo-unidade]', li).value : (produto(li) || {}).unidade || '');
+
+    const converter = (li) => {
+      const trib = $('[data-base]', li).value === 'trib';
+      const q = Number(trib ? li.dataset.qtrib : li.dataset.qcom); // escala 4
+      const fator = num.parse($('[data-fator]', li).value, 4);
+      const alvo = $('[data-conversao]', li);
+      const un = unidadeDe(li);
+      const aviso = $('[data-aviso-unidade]', li);
+      if (!fator || fator <= 0) { alvo.textContent = 'Fator inválido'; alvo.className = 'pb-2 text-sm text-red-700'; return; }
+      // milésimos = q(e4) × fator(e4) ÷ 10^5, arredondado (mesma conta do servidor).
+      const milli = Number((BigInt(q) * BigInt(fator) + 50000n) / 100000n);
+      let txt = '= ' + num.format(milli, 3, 0, 3) + (un ? ' ' + un : '') + ' no estoque';
+      if (form.dataset.verCustos === '1' && milli > 0) {
+        const custo = Number((BigInt(li.dataset.vprod) * 100n * 1000n * 2n + BigInt(milli)) / (2n * BigInt(milli)));
+        txt += ' · R$ ' + num.format(custo, 4, 2, 4) + '/' + (un || 'un') + ' antes do frete';
+      }
+      alvo.textContent = txt;
+      alvo.className = 'pb-2 text-sm font-medium text-ink';
+      const unNota = trib ? li.dataset.utrib : li.dataset.ucom;
+      if (aviso) aviso.hidden = !(un && unNota !== un && fator === 10000);
+    };
+
+    const atualizarDestino = () => {
+      const tipos = linhas.map(estoqueDe);
+      const definidos = tipos.filter((t) => t !== null);
+      const todosEstoque = definidos.length > 0 && definidos.every((t) => t);
+      const nenhum = definidos.length > 0 && definidos.every((t) => !t);
+      destino.value = nenhum ? 'consumo' : 'estoque';
+      destino.dispatchEvent(new Event('change', { bubbles: true }));
+      if (!definidos.length) resumo.textContent = 'Vincule os itens para ver o destino da nota.';
+      else if (todosEstoque) resumo.textContent = 'Os itens entram no estoque pelo custo da nota (com frete e impostos rateados).';
+      else if (nenhum) resumo.textContent = 'Nota de serviço/consumo: não entra no estoque; vira despesa na conta escolhida.';
+      else resumo.textContent = 'Atenção: a nota mistura itens de estoque e serviço. Vincule todos a produtos de estoque ou lance o serviço numa compra separada.';
+      resumo.className = 'text-sm ' + (todosEstoque || nenhum || !definidos.length ? 'text-ink-muted' : 'text-amber-700');
+    };
+
+    const escolher = (li, p) => {
+      li.dataset.produto = JSON.stringify(p);
+      const como = $('[data-como]', li);
+      if (como) { como.textContent = 'Escolhido manualmente — o vínculo será aprendido.'; como.className = 'help text-ink-muted'; }
+      // Produto em kg e nota com unidade tributável em kg: usa a quantidade tributável.
+      const base = $('[data-base]', li);
+      if (p.unidade && li.dataset.ucom !== p.unidade && li.dataset.utrib === p.unidade) base.value = 'trib';
+      else if (p.unidade && li.dataset.ucom === p.unidade) base.value = 'com';
+      converter(li);
+      atualizarDestino();
+    };
+
+    linhas.forEach((li) => {
+      const busca = $('[data-busca-item]', li);
+      busca.addEventListener('erp:select', (e) => escolher(li, e.detail));
+      busca.addEventListener('input', () => { if (!$('input[type=hidden][name$="[produto_id]"]', li).value) { li.dataset.produto = 'null'; atualizarDestino(); } });
+      $$('[data-candidato]', li).forEach((b) => b.addEventListener('click', () => {
+        const p = JSON.parse(b.dataset.candidato);
+        busca.value = p.label;
+        $('input[type=hidden][name$="[produto_id]"]', li).value = p.id;
+        escolher(li, p);
+      }));
+      ['[data-base]', '[data-fator]', '[data-novo-unidade]'].forEach((sel) => { const el = $(sel, li); if (el) { el.addEventListener('input', () => converter(li)); el.addEventListener('change', () => converter(li)); } });
+      [$('[data-novo]', li), $('[data-novo-tipo]', li)].forEach((el) => el.addEventListener('change', () => { converter(li); atualizarDestino(); }));
+      converter(li);
+    });
+    // Enter num campo não confirma a nota por engano.
+    form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) e.preventDefault(); });
+    atualizarDestino();
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     $$('form[data-filtros-compras]').forEach(initFiltros);
     $$('form[data-pedido-compra]').forEach(initPedido);
+    $$('form[data-upload-nfe]').forEach(initUpload);
+    $$('form[data-conferencia-nfe]').forEach(initConferencia);
     $$('[data-print]').forEach((b) => b.addEventListener('click', () => window.print()));
+    // Erro de validação num diálogo (ex.: recebimento): reabre o diálogo com os campos destacados.
+    $$('[data-abrir-dialogo]').forEach((m) => { const d = $(m.dataset.abrirDialogo); if (d && d.showModal) d.showModal(); });
   });
 })();

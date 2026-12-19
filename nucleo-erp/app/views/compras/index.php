@@ -4,6 +4,9 @@ use Erp\Support\Status;
 
 $this->layout('layouts/app', ['title' => $title]);
 $acoes = '<a class="btn-secondary" href="' . e(url('/compras/exportar.csv' . qs(['page' => null]))) . '">' . icon('download', 'h-4 w-4') . 'Exportar CSV</a>';
+if (can('compras.criar') || can('compras.receber')) {
+    $acoes .= '<a class="btn-secondary" href="' . e(url('/compras/importar-xml')) . '">' . icon('upload', 'h-4 w-4') . 'Importar XML de NF-e</a>';
+}
 if ($podeCriar) {
     $acoes .= '<a class="btn-primary" href="' . e(url('/compras/nova')) . '">' . icon('plus', 'h-4 w-4') . 'Novo pedido de compra</a>';
 }

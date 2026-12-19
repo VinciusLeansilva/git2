@@ -17,7 +17,7 @@ $err = static fn (string $campo): string => '<p class="field-error" data-err-for
   <div class="alert alert-info mb-4" role="status"><?= icon('target') ?><div>Proposta vinculada à oportunidade <b><?= e($oportunidade['titulo']) ?></b> do CRM: ao aprovar, a oportunidade é marcada como ganha.</div></div>
 <?php endif; ?>
 
-<form method="post" action="<?= e($action) ?>" class="pb-4" data-venda-form data-dirty-warn novalidate>
+<form method="post" action="<?= e($action) ?>" class="pb-4" data-venda-form novalidate>
   <?= csrf_field() ?>
   <?php if (!$novo): ?>
     <input type="hidden" name="versao" value="<?= (int) $v['versao'] ?>">
@@ -26,7 +26,7 @@ $err = static fn (string $campo): string => '<p class="field-error" data-err-for
   <?php if ($v['oportunidade_id']): ?><input type="hidden" name="oportunidade_id" value="<?= (int) $v['oportunidade_id'] ?>"><?php endif; ?>
   <?php if (count($depositos) <= 1): ?><input type="hidden" name="deposito_id" value="<?= (int) $v['deposito_id'] ?>"><?php endif; ?>
 
-  <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+  <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[minmax(0,1fr)_340px]">
     <div class="min-w-0 space-y-6">
       <div class="card">
         <div class="card-header">
@@ -88,11 +88,11 @@ $err = static fn (string $campo): string => '<p class="field-error" data-err-for
           <?= $err('itens') ?>
         </div>
         <div class="table-wrap">
-          <table class="table table-compact min-w-[860px]" data-itens-tabela>
+          <table class="table table-compact min-w-[700px]" data-itens-tabela>
             <thead>
               <tr>
-                <th class="w-8">#</th><th>Item</th><th class="w-32 text-right">Quantidade</th><th class="w-36 text-right">Preço unitário</th>
-                <th class="w-40 text-right">Desconto</th><th class="w-32 text-right">Total</th><th class="w-20"><span class="sr-only">Ações</span></th>
+                <th>Item</th><th class="w-24 text-right">Qtde.</th><th class="w-32 text-right">Preço unitário</th>
+                <th class="w-32 text-right">Desconto</th><th class="w-28 text-right">Total</th><th class="w-[72px]"><span class="sr-only">Ações</span></th>
               </tr>
             </thead>
           </table>
@@ -216,6 +216,70 @@ $err = static fn (string $campo): string => '<p class="field-error" data-err-for
     <?php endif; ?>
   </div>
 </form>
+
+<template id="tpl-item">
+  <tbody class="animate-rise border-b border-line" data-item>
+    <tr class="align-top">
+      <td class="min-w-[180px]">
+        <div class="mb-1 flex flex-wrap items-center gap-1.5 text-xs">
+          <span class="text-ink-faint tnum" data-n></span>
+          <span class="font-mono font-medium text-ink-muted" data-codigo></span>
+          <span class="badge badge-indigo" data-badge-encomenda hidden>Sob encomenda</span>
+          <span class="text-ink-faint tnum" data-estoque></span>
+        </div>
+        <input class="input input-sm" data-f="descricao" maxlength="160" aria-label="Descrição do item">
+        <p class="field-error" data-err="produto_id" hidden></p>
+        <p class="mt-1 text-xs font-medium text-amber-700" data-aviso hidden></p>
+      </td>
+      <td>
+        <div class="input-group"><input class="input input-sm input-num" data-f="quantidade" data-mask="qty" aria-label="Quantidade"><span class="input-addon px-2 text-xs" data-unidade></span></div>
+        <p class="field-error" data-err="quantidade" hidden></p>
+      </td>
+      <td>
+        <input class="input input-sm input-num" data-f="preco" data-mask="money" aria-label="Preço unitário">
+        <button type="button" class="mt-1 block w-full text-right text-xs text-ink-faint hover:text-brand-700" data-preco-tabela hidden></button>
+        <p class="field-error" data-err="preco_unitario" hidden></p>
+      </td>
+      <td>
+        <div class="input-group"><input class="input input-sm input-num" data-f="desconto" placeholder="0" inputmode="decimal" aria-label="Desconto do item"><button type="button" class="input-addon w-10 justify-center px-0 text-xs font-semibold" data-desc-modo aria-label="Alternar desconto entre percentual e valor">%</button></div>
+        <p class="mt-1 text-right text-xs text-ink-faint tnum" data-desc-eq></p>
+        <p class="field-error" data-err="desconto" hidden></p>
+      </td>
+      <td class="pt-3 text-right">
+        <div class="font-medium text-ink tnum transition-colors" data-total>—</div>
+        <div class="text-xs text-ink-faint tnum" data-margem></div>
+      </td>
+      <td class="whitespace-nowrap pt-1.5 text-right">
+        <button type="button" class="btn-icon btn-sm" data-detalhes aria-expanded="false" title="Especificação técnica e prazo"><?= icon('doc', 'h-4 w-4') ?></button>
+        <button type="button" class="btn-icon btn-sm hover:text-bad" data-remover title="Remover item"><?= icon('trash', 'h-4 w-4') ?></button>
+      </td>
+    </tr>
+    <tr data-detalhe hidden>
+      <td colspan="4" class="pb-4">
+        <label class="label" data-label="especificacao">Especificação técnica</label>
+        <textarea class="textarea" data-f="especificacao" rows="4" maxlength="5000" placeholder="Peça do cliente, material, nº de cavidades, aço do molde, tratamento, garantia, try-out e aprovação de amostras…"></textarea>
+      </td>
+      <td colspan="2" class="pb-4">
+        <label class="label" data-label="prazo">Prazo (dias úteis)</label>
+        <input class="input input-sm input-num" data-f="prazo" inputmode="numeric" maxlength="3" placeholder="—">
+        <p class="help" data-prazo-item></p>
+        <p class="field-error" data-err="prazo_dias_uteis" hidden></p>
+      </td>
+    </tr>
+  </tbody>
+</template>
+
+<template id="tpl-parcela">
+  <tr class="animate-rise align-top" data-parcela>
+    <td><select class="select input-sm" data-p="gatilho" aria-label="Marco"><?php foreach (Erp\Domain\Vendas::GATILHOS as $g => $rot): ?><option value="<?= e($g) ?>"><?= e($rot) ?></option><?php endforeach; ?></select></td>
+    <td><input class="input input-sm" data-p="descricao" maxlength="120" aria-label="Descrição do marco"></td>
+    <td><input class="input input-sm input-num" data-p="percentual" data-mask="pct" aria-label="Percentual"><p class="field-error" data-err="percentual" hidden></p></td>
+    <td><input class="input input-sm input-num" data-p="valor" data-mask="money" aria-label="Valor"><p class="field-error" data-err="valor" hidden></p></td>
+    <td><select class="select input-sm" data-p="forma_pagamento_id" aria-label="Forma de pagamento"><option value="">Escolha…</option><?php foreach ($estado['formas'] as $f): ?><option value="<?= (int) $f['id'] ?>"><?= e($f['nome']) ?></option><?php endforeach; ?></select><p class="field-error" data-err="forma_pagamento_id" hidden></p></td>
+    <td><input type="date" class="input input-sm" data-p="vencimento" aria-label="Vencimento"><p class="help" data-venc-info></p><p class="field-error" data-err="vencimento" hidden></p></td>
+    <td class="text-right"><button type="button" class="btn-icon btn-sm hover:text-bad" data-parcela-remover title="Remover marco"><?= icon('x', 'h-4 w-4') ?></button></td>
+  </tr>
+</template>
 
 <script type="application/json" id="venda-estado"><?= json_script($estado) ?></script>
 <?php $this->start('scripts') ?>

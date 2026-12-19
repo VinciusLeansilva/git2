@@ -24,7 +24,7 @@ final class Status
         'LIQUIDADO' => ['Liquidado', 'green'], 'CANCELADO' => ['Cancelado', 'gray'], 'ESTORNADO' => ['Estornado', 'gray'],
     ];
     public const NFE = [
-        'RASCUNHO' => ['Rascunho', 'gray'], 'ASSINADA' => ['Assinada', 'blue'], 'ENVIADA' => ['Enviada', 'indigo'], 'AUTORIZADA' => ['Autorizada', 'green'],
+        'RASCUNHO' => ['Pronta para transmitir', 'blue'], 'ASSINADA' => ['Assinada', 'blue'], 'ENVIADA' => ['Enviada', 'indigo'], 'AUTORIZADA' => ['Autorizada', 'green'],
         'REJEITADA' => ['Rejeitada', 'orange'], 'DENEGADA' => ['Denegada', 'red'], 'CANCELADA' => ['Cancelada', 'gray'], 'INUTILIZADA' => ['Inutilizada', 'gray'],
     ];
     public const CAIXA = ['ABERTO' => ['Aberto', 'green'], 'FECHADO' => ['Fechado', 'gray']];

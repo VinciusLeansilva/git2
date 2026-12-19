@@ -178,7 +178,7 @@ final class ComprasController extends Controller
             [$id]
         );
         $movimentos = DB::all(
-            "SELECT m.id, m.data, m.tipo, m.quantidade, m.custo_unitario, m.custo_total, m.estorno_de_id, p.codigo, p.nome AS produto_nome, p.unidade
+            "SELECT m.id, m.produto_id, m.data, m.tipo, m.quantidade, m.custo_unitario, m.custo_total, m.estorno_de_id, p.codigo, p.nome AS produto_nome, p.unidade
              FROM estoque_movimentos m JOIN produtos p ON p.id = m.produto_id WHERE m.origem = 'COMPRA' AND m.origem_id = ? ORDER BY m.id",
             [$id]
         );
