@@ -363,17 +363,20 @@ final class Seeds
             }
             $clientes = [];
             foreach ([
-                ['Plastiforma Injetados (exemplo)', 'Joinville', 'SC', '250000.00', 'Indicação'],
-                ['Autopeças Vale Norte (exemplo)', 'São Bernardo do Campo', 'SP', '300000.00', 'Feira/evento'],
-                ['Injeplast Utilidades Domésticas (exemplo)', 'Diadema', 'SP', '150000.00', 'Visita do vendedor'],
-                ['Eletrobrisa Eletrodomésticos (exemplo)', 'Curitiba', 'PR', '300000.00', 'Google'],
-                ['Polimax Embalagens (exemplo)', 'Guarulhos', 'SP', '200000.00', 'Indicação'],
-                ['Estampa Forte Metalúrgica (exemplo)', 'Caxias do Sul', 'RS', '150000.00', 'Feira/evento'],
-                ['Brinquedos Arco-Íris Industrial (exemplo)', 'Americana', 'SP', '80000.00', 'LinkedIn'],
-                ['Tampas & Fechos Indústria (exemplo)', 'Itu', 'SP', '200000.00', 'Prospecção ativa'],
-            ] as [$nome, $cid, $uf, $limite, $origem]) {
+                // Endereços e inscrições fictícios (demonstração), no formato que a NF-e exige para o destinatário.
+                ['Plastiforma Injetados (exemplo)', 'Joinville', 'SC', '250000.00', 'Indicação', '89219500', 'Rua das Indústrias', '1200', 'Distrito Industrial', '4209102', '254000001'],
+                ['Autopeças Vale Norte (exemplo)', 'São Bernardo do Campo', 'SP', '300000.00', 'Feira/evento', '09810000', 'Avenida dos Metalúrgicos', '845', 'Demarchi', '3548708', '635000000001'],
+                ['Injeplast Utilidades Domésticas (exemplo)', 'Diadema', 'SP', '150000.00', 'Visita do vendedor', '09950000', 'Rua dos Transformadores', '310', 'Eldorado', '3513801', '286000000002'],
+                ['Eletrobrisa Eletrodomésticos (exemplo)', 'Curitiba', 'PR', '300000.00', 'Google', '81460000', 'Rua da Cidade Industrial', '2050', 'Cidade Industrial', '4106902', '9010000003'],
+                ['Polimax Embalagens (exemplo)', 'Guarulhos', 'SP', '200000.00', 'Indicação', '07220000', 'Estrada das Embalagens', '77', 'Cumbica', '3518800', '336000000004'],
+                ['Estampa Forte Metalúrgica (exemplo)', 'Caxias do Sul', 'RS', '150000.00', 'Feira/evento', '95112000', 'Rua dos Estampadores', '505', 'Distrito Industrial', '4305108', '0290000005'],
+                ['Brinquedos Arco-Íris Industrial (exemplo)', 'Americana', 'SP', '80000.00', 'LinkedIn', '13474000', 'Rua dos Brinquedos', '90', 'Jardim Industrial', '3501608', '165000000006'],
+                ['Tampas & Fechos Indústria (exemplo)', 'Itu', 'SP', '200000.00', 'Prospecção ativa', '13309000', 'Avenida das Tampas', '1500', 'Distrito Industrial', '3523909', '387000000007'],
+            ] as [$nome, $cid, $uf, $limite, $origem, $cep, $logradouro, $numero, $bairro, $ibge, $ie]) {
                 $clientes[] = DB::insert('parceiros', [
                     'tipo_pessoa' => 'J', 'nome' => $nome, 'cliente' => 1, 'cidade' => $cid, 'uf' => $uf, 'limite_credito' => $limite,
+                    'cep' => $cep, 'logradouro' => $logradouro, 'numero' => $numero, 'bairro' => $bairro, 'codigo_municipio' => $ibge,
+                    'ie' => $ie, 'ie_indicador' => 1,
                     'vendedor_id' => $vendedores[1], 'origem' => $origem, 'demo' => 1, 'criado_por' => $adminId,
                 ]);
             }
