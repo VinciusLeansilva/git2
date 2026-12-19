@@ -35,8 +35,8 @@ $tt = $d['totais'];
 
 <article class="print-sheet card relative overflow-hidden !p-5 leading-tight" aria-label="DANFE da NF-e <?= (int) $d['numero'] ?>">
   <?php if ($d['sem_valor']): ?>
-    <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center" aria-hidden="true">
-      <div class="-rotate-[32deg] whitespace-nowrap text-[40px] font-black uppercase tracking-wider text-black/[0.09]"><?= e($d['motivo_sem_valor']) ?></div>
+    <div class="pointer-events-none absolute inset-x-0 bottom-0 top-[42%] z-10 flex items-center justify-center" aria-hidden="true">
+      <div class="-rotate-[24deg] whitespace-nowrap text-[38px] font-black uppercase tracking-wider text-black/[0.07]"><?= e($d['motivo_sem_valor']) ?></div>
     </div>
   <?php endif; ?>
 
@@ -69,7 +69,7 @@ $tt = $d['totais'];
       <div class="mt-1 text-[9px] font-bold">Nº <?= e(number_format($d['numero'], 0, ',', '.')) ?></div>
       <div class="text-[9px]">Série <?= (int) $d['serie'] ?> · Folha 1/1</div>
     </div>
-    <div class="col-span-5 border-b border-r border-black p-1">
+    <div class="relative z-20 col-span-5 border-b border-r border-black bg-white p-1">
       <div class="h-11 w-full [&>svg]:h-full [&>svg]:w-full"><?= Code128::svg($d['chave'], 50, 'Chave de acesso ' . $d['chave']) ?></div>
       <div class="mt-1 text-[6.5px] font-semibold uppercase">Chave de acesso</div>
       <div class="font-mono text-[9px] font-semibold tracking-tight"><?= e(Chave::formatar($d['chave'])) ?></div>
@@ -102,13 +102,13 @@ $tt = $d['totais'];
     <?= $secao('Fatura / duplicatas') ?>
     <div class="flex flex-wrap border-l border-t border-black">
       <?php foreach ($d['duplicatas'] as $dp): ?>
-        <div class="border-b border-r border-black px-1 py-0.5 text-[8px]"><span class="font-semibold"><?= e($dp['numero']) ?></span> · venc. <?= e(d($dp['vencimento'])) ?> · R$ <?= e($m($dp['valor'])) ?></div>
+        <div class="border-b border-r border-black px-1 py-0.5 text-[8px]">Dup. <span class="font-semibold"><?= e($dp['numero']) ?></span> · venc. <?= e(d($dp['vencimento'])) ?> · R$ <?= e($m($dp['valor'])) ?></div>
       <?php endforeach; ?>
-      <?php if (!$d['duplicatas']): ?>
-        <?php foreach ($d['pagamentos'] as $pg): ?>
-          <div class="border-b border-r border-black px-1 py-0.5 text-[8px]"><?= e($pg['meio']) ?> · R$ <?= e($m($pg['valor'])) ?></div>
-        <?php endforeach; ?>
-      <?php endif; ?>
+      <?php foreach ($d['pagamentos'] as $pg): ?>
+        <?php if (!$d['duplicatas'] || !$pg['a_prazo']): ?>
+          <div class="border-b border-r border-black px-1 py-0.5 text-[8px]"><?= e($pg['meio']) ?> · <?= $pg['a_prazo'] ? 'a prazo' : 'à vista' ?> · R$ <?= e($m($pg['valor'])) ?></div>
+        <?php endif; ?>
+      <?php endforeach; ?>
     </div>
   <?php endif; ?>
 

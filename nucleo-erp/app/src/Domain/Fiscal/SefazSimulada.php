@@ -284,7 +284,8 @@ final class SefazSimulada implements SefazTransporte
         foreach ($x->query('//n:pag/n:detPag/n:vPag') ?: [] as $vp) {
             $pago += self::c(trim($vp->textContent));
         }
-        if ($pago < $vNF) {
+        $semPagamento = (int) $x->evaluate("count(//n:pag/n:detPag[n:tPag='90'])") > 0;
+        if (!$semPagamento && $pago < $vNF) {
             return 865;
         }
         return null;

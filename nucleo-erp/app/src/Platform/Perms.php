@@ -134,7 +134,7 @@ final class Perms
             'permissoes' => [
                 'painel.ver', 'relatorios.ver', 'cadastros.ver', 'clientes.editar', 'fornecedores.editar',
                 'financeiro.ver', 'financeiro.lancar', 'financeiro.baixar', 'financeiro.conciliar', 'vendas.ver', 'vendas.todas',
-                'compras.ver', 'fiscal.ver',
+                'compras.ver', 'fiscal.ver', 'controladoria.todos_centros',
             ],
         ],
         'ESTOQUISTA' => [

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Erp\Core\Router;
 use Erp\Http\Fiscal\ConfiguracoesController as C;
+use Erp\Http\Fiscal\InutilizacoesController as I;
 use Erp\Http\Fiscal\NfeController as N;
+use Erp\Http\Fiscal\RemessasController as R;
 
 /** Fiscal: NF-e modelo 55 (emissão a partir da venda faturada), arquivos XML/DANFE e configurações. */
 return static function (Router $r): void {
@@ -17,6 +19,16 @@ return static function (Router $r): void {
     $r->post('/fiscal/nfe/{id:\d+}/reemitir', [N::class, 'reemitir'], ['perm' => 'fiscal.emitir']);
     $r->post('/fiscal/nfe/{id:\d+}/transmitir', [N::class, 'transmitir'], ['perm' => 'fiscal.emitir']);
     $r->post('/fiscal/nfe/{id:\d+}/consultar', [N::class, 'consultar'], ['perm' => 'fiscal.emitir']);
+
+    $r->post('/fiscal/nfe/{id:\d+}/cancelar', [N::class, 'cancelar'], ['perm' => 'fiscal.cancelar']);
+    $r->post('/fiscal/nfe/{id:\d+}/carta-correcao', [N::class, 'cartaCorrecao'], ['perm' => 'fiscal.emitir']);
+    $r->get('/fiscal/nfe/{id:\d+}/eventos/{ev:\d+}/xml', [N::class, 'eventoXml'], ['perm' => 'fiscal.ver']);
+    $r->get('/fiscal/remessas', [R::class, 'index'], ['perm' => 'fiscal.ver']);
+    $r->get('/fiscal/remessas/nova', [R::class, 'nova'], ['perm' => 'fiscal.emitir']);
+    $r->post('/fiscal/remessas', [R::class, 'emitir'], ['perm' => 'fiscal.emitir']);
+    $r->post('/fiscal/nfe/{id:\d+}/retornos', [R::class, 'retorno'], ['perm' => 'fiscal.emitir']);
+    $r->get('/fiscal/inutilizacoes', [I::class, 'index'], ['perm' => 'fiscal.ver']);
+    $r->post('/fiscal/inutilizacoes', [I::class, 'criar'], ['perm' => 'fiscal.cancelar']);
 
     $r->get('/fiscal/configuracoes', [C::class, 'index'], ['perm' => 'fiscal.configurar']);
     $r->post('/fiscal/configuracoes', [C::class, 'salvar'], ['perm' => 'fiscal.configurar']);

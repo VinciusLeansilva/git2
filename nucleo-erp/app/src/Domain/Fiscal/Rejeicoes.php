@@ -13,6 +13,15 @@ final class Rejeicoes
 {
     private const MAPA = [
         100 => ['Autorizado o uso da NF-e', 'Nota autorizada pela SEFAZ.', '', null],
+        102 => ['Inutilização de número homologado', 'A SEFAZ registrou a inutilização da faixa.', '', null],
+        135 => ['Evento registrado e vinculado a NF-e', 'O evento foi aceito pela SEFAZ.', '', null],
+        222 => ['Protocolo de Autorização de Uso difere do cadastrado', 'O protocolo informado no cancelamento não é o da autorização desta nota.', 'Consulte a nota na SEFAZ para atualizar o protocolo e tente cancelar de novo.', 'sefaz'],
+        241 => ['Um número da faixa já foi utilizado', 'Há nota autorizada, cancelada ou denegada dentro da faixa pedida.', 'Inutilize só os números que nunca foram autorizados.', 'numeracao'],
+        256 => ['Uma NF-e da faixa já está inutilizada na Base de dados da SEFAZ', 'Parte da faixa já foi inutilizada antes.', 'Ajuste a faixa para os números ainda não inutilizados.', 'numeracao'],
+        501 => ['Prazo de cancelamento superior ao previsto na Legislação', 'Passou o prazo de 24 horas para cancelar.', 'Emita uma nota de entrada (devolução) ou, se o erro não mexe em valores, uma carta de correção. Fale com o contador.', null],
+        573 => ['Duplicidade de Evento', 'Esta nota já foi cancelada.', 'Nada a fazer: confira a situação na ficha da nota.', null],
+        580 => ['O evento exige uma NF-e autorizada', 'A nota está cancelada e não aceita carta de correção.', 'Carta de correção só vale para nota autorizada.', null],
+        594 => ['O número de sequência do evento informado é maior que o permitido', 'A sequência da carta de correção pulou um número.', 'Recarregue a página e envie a carta de novo.', 'sefaz'],
         108 => ['Serviço Paralisado Momentaneamente (curto prazo)', 'A SEFAZ está fora do ar por alguns minutos.', 'Aguarde alguns minutos e clique em "Transmitir novamente". A nota continua com o mesmo número.', 'sefaz'],
         109 => ['Serviço Paralisado sem Previsão', 'A SEFAZ está fora do ar sem previsão de retorno.', 'Tente mais tarde. Se for urgente, fale com o contador sobre a emissão em contingência (SVC).', 'sefaz'],
         110 => ['Uso Denegado', 'A SEFAZ negou o uso da nota por irregularidade cadastral.', 'O número fica registrado como denegado e não pode ser reutilizado. Regularize o cadastro e emita uma nova nota.', null],

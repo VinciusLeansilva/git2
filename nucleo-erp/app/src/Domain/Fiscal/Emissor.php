@@ -28,7 +28,7 @@ final class Emissor
 {
     public const ROTULOS = [
         'RASCUNHO' => 'Pronta para transmitir', 'ASSINADA' => 'Assinada — aguardando transmissão', 'ENVIADA' => 'Enviada — sem resposta da SEFAZ',
-        'AUTORIZADA' => 'Autorizada', 'REJEITADA' => 'Rejeitada', 'DENEGADA' => 'Denegada', 'CANCELADA' => 'Cancelada',
+        'AUTORIZADA' => 'Autorizada', 'REJEITADA' => 'Rejeitada', 'DENEGADA' => 'Denegada', 'CANCELADA' => 'Cancelada', 'INUTILIZADA' => 'Número inutilizado',
     ];
 
     /** @param array<string,mixed> $op @return array{nfe_id:int,status:string,cstat:?int,motivo:?string,protocolo:?string} */
@@ -40,16 +40,31 @@ final class Emissor
         if ($prev['existente']) {
             throw new HttpException(409, sprintf('Esta venda já tem a NF-e nº %s (%s). Abra a nota para continuar.', $prev['existente']['numero'], self::ROTULOS[$prev['existente']['status']] ?? $prev['existente']['status']));
         }
+        return self::emitirPrevia($prev, $vendaId);
+    }
+
+    /**
+     * Reserva o número, gera/valida/assina o XML e grava a nota a partir de uma prévia já montada
+     * (venda: Previa::montar; remessa/retorno: Remessa::previa). Transmite em seguida quando há certificado.
+     * @param array<string,mixed> $prev
+     * @param array<string,mixed> $colunas colunas extras de nfes (operação, OP, bem...)
+     * @return array{nfe_id:int,status:string,cstat:?int,motivo:?string,protocolo:?string}
+     */
+    public static function emitirPrevia(array $prev, ?int $vendaId, array $colunas = []): array
+    {
+        self::exigir();
         self::bloquearPendencias($prev);
         $cert = Certificado::info() !== null ? Certificado::carregar() : null;
-        $empresaId = (int) $prev['venda']['empresa_id'];
+        $empresaId = (int) $prev['emitente']['id'];
         $arquivo = null;
         try {
-            $id = DB::tx(static function () use ($vendaId, $prev, $cert, $empresaId, &$arquivo): int {
-                DB::one('SELECT id FROM vendas WHERE id = ? FOR UPDATE', [$vendaId]);
-                $ja = DB::one('SELECT numero, status FROM nfes WHERE venda_id = ? AND status IN (' . DB::in(Previa::ATIVAS) . ') LIMIT 1', array_merge([$vendaId], Previa::ATIVAS));
-                if ($ja) {
-                    throw new HttpException(409, 'Esta venda acabou de ganhar a NF-e nº ' . $ja['numero'] . '. Abra a nota para continuar.');
+            $id = DB::tx(static function () use ($vendaId, $prev, $cert, $empresaId, $colunas, &$arquivo): int {
+                if ($vendaId !== null) {
+                    DB::one('SELECT id FROM vendas WHERE id = ? FOR UPDATE', [$vendaId]);
+                    $ja = DB::one('SELECT numero, status FROM nfes WHERE venda_id = ? AND operacao = \'VENDA\' AND status IN (' . DB::in(Previa::ATIVAS) . ') LIMIT 1', array_merge([$vendaId], Previa::ATIVAS));
+                    if ($ja) {
+                        throw new HttpException(409, 'Esta venda acabou de ganhar a NF-e nº ' . $ja['numero'] . '. Abra a nota para continuar.');
+                    }
                 }
                 $serie = (int) $prev['serie'];
                 $amb = (int) $prev['ambiente'];
@@ -59,13 +74,13 @@ final class Emissor
                 }
                 $g = self::gerar($prev, $numero, Chave::codigoNumerico($numero), $cert);
                 $arquivo = Arquivos::gravarNfe($g['xml'], $g['chave'], $cert ? 'nfe' : 'previa');
-                $id = DB::insert('nfes', self::cabecalho($prev, $g) + [
+                $id = DB::insert('nfes', self::cabecalho($prev, $g) + $colunas + [
                     'empresa_id' => $empresaId, 'venda_id' => $vendaId, 'modelo' => 55, 'serie' => $serie, 'numero' => $numero,
                     'xml_arquivo' => $arquivo, 'criado_por' => Auth::id(),
                 ]);
                 self::gravarItens($id, $prev['itens']);
                 Audit::record('nfes', $id, 'EMITIR', null, ['numero' => $numero, 'serie' => $serie, 'chave' => $g['chave'], 'venda_id' => $vendaId,
-                    'valor_total' => Dec::money($prev['totais']['vNF']), 'status' => $g['status']], null, $empresaId);
+                    'operacao' => $colunas['operacao'] ?? 'VENDA', 'valor_total' => Dec::money($prev['totais']['vNF']), 'status' => $g['status']], null, $empresaId);
                 return $id;
             });
         } catch (\Throwable $e) {
@@ -87,11 +102,14 @@ final class Emissor
         if (!in_array($n['status'], ['REJEITADA', 'RASCUNHO'], true)) {
             throw new HttpException(409, 'Só notas rejeitadas ou prontas para transmitir podem ser geradas de novo (situação atual: ' . (self::ROTULOS[$n['status']] ?? $n['status']) . ').');
         }
-        if (!$n['venda_id']) {
+        $op = self::validarOpcoes($op);
+        if (($n['operacao'] ?? 'VENDA') !== 'VENDA') {
+            $prev = Remessa::previaDaNota($n, $op);
+        } elseif ($n['venda_id']) {
+            $prev = Previa::montar((int) $n['venda_id'], $op, $n);
+        } else {
             throw new HttpException(409, 'Esta nota não está ligada a uma venda.');
         }
-        $op = self::validarOpcoes($op);
-        $prev = Previa::montar((int) $n['venda_id'], $op, $n);
         if ((int) $prev['ambiente'] !== (int) $n['ambiente'] || (int) $prev['serie'] !== (int) $n['serie']) {
             throw new HttpException(409, 'O ambiente ou a série mudou desde a primeira tentativa. Inutilize este número (ou volte a configuração) antes de emitir de novo.');
         }
@@ -298,6 +316,7 @@ final class Emissor
             'cobr' => $prev['pagamentos']['cobr'],
             'pag' => $prev['pagamentos']['pag'],
             'infAdic' => ['infCpl' => $inf],
+            'tpNF' => (int) ($prev['tpNF'] ?? 1), 'finNFe' => (int) ($prev['finNFe'] ?? 1), 'NFref' => $prev['refs'] ?? [],
             'infRespTec' => $rt !== '' ? ['CNPJ' => $rt, 'xContato' => Settings::get('fiscal_resp_tec_contato'), 'email' => Settings::get('fiscal_resp_tec_email'),
                 'fone' => Settings::get('fiscal_resp_tec_fone')] : null,
         ];

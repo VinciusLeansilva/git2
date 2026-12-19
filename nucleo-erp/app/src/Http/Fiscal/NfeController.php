@@ -14,6 +14,7 @@ use Erp\Domain\Fiscal\Chave;
 use Erp\Domain\Fiscal\Configuracao;
 use Erp\Domain\Fiscal\Danfe;
 use Erp\Domain\Fiscal\Emissor;
+use Erp\Domain\Fiscal\Eventos;
 use Erp\Domain\Fiscal\Previa;
 use Erp\Domain\Fiscal\Rejeicoes;
 use Erp\Http\Lista;
@@ -95,6 +96,9 @@ final class NfeController extends Controller
         return $this->view('fiscal/nfe/show', [
             'title' => 'NF-e ' . $n['numero'], 'n' => $n,
             'itens' => DB::all('SELECT * FROM nfes_itens WHERE nfe_id = ? ORDER BY numero_item', [$id]),
+            'eventos' => DB::all('SELECT e.*, u.nome AS usuario FROM nfes_eventos e LEFT JOIN usuarios u ON u.id = e.criado_por WHERE e.nfe_id = ? ORDER BY e.id DESC', [$id]),
+            'horasCancelar' => Eventos::horasParaCancelar($n),
+            'podeCancelar' => Auth::can('fiscal.cancelar'),
             'transmissoes' => DB::all('SELECT t.*, u.nome AS usuario FROM nfes_transmissoes t LEFT JOIN usuarios u ON u.id = t.criado_por WHERE t.nfe_id = ? ORDER BY t.id DESC', [$id]),
             'historico' => Historico::de('nfes', $id),
             'explicacao' => $n['cstat'] && in_array($n['status'], ['REJEITADA', 'DENEGADA', 'ASSINADA', 'ENVIADA'], true) ? Rejeicoes::explicar((int) $n['cstat'], (string) $n['motivo_rejeicao']) : null,
@@ -130,6 +134,38 @@ final class NfeController extends Controller
             return $this->redirect('/fiscal/nfe/' . (int) $n['id']);
         }
         return $this->view('fiscal/nfe/danfe', ['title' => 'DANFE NF-e ' . $n['numero'], 'n' => $n, 'd' => Danfe::dados($n)]);
+    }
+
+    public function cancelar(Request $req): Response
+    {
+        $id = (int) $req->param('id');
+        $r = Eventos::cancelar($id, $req->str('justificativa'));
+        $this->flash($r['ok'] ? 'success' : 'error', $r['ok']
+            ? 'NF-e cancelada (protocolo ' . $r['protocolo'] . '). A venda e o estoque não mudam: cancele a venda se for o caso.'
+            : 'A SEFAZ recusou o cancelamento (' . $r['cstat'] . '): ' . Rejeicoes::explicar($r['cstat'], $r['motivo'])['acao']);
+        return $this->redirect('/fiscal/nfe/' . $id);
+    }
+
+    public function cartaCorrecao(Request $req): Response
+    {
+        $id = (int) $req->param('id');
+        $r = Eventos::cartaCorrecao($id, $req->str('correcao'));
+        $this->flash($r['ok'] ? 'success' : 'error', $r['ok'] ? 'Carta de correção registrada (protocolo ' . $r['protocolo'] . ').'
+            : 'A SEFAZ recusou a carta de correção (' . $r['cstat'] . '): ' . $r['motivo']);
+        return $this->redirect('/fiscal/nfe/' . $id . '#eventos');
+    }
+
+    public function eventoXml(Request $req): Response
+    {
+        $n = Emissor::nota((int) $req->param('id'));
+        $ev = DB::one('SELECT * FROM nfes_eventos WHERE id = ? AND nfe_id = ?', [(int) $req->param('ev'), (int) $n['id']]) ?? $this->notFound();
+        $xml = Arquivos::ler($ev['xml_arquivo']);
+        if ($xml === null) {
+            $this->notFound();
+        }
+        $nome = $n['chave'] . '-' . ($ev['tipo'] === 'CANCELAMENTO' ? 'cancelamento' : 'cce-' . $ev['sequencia']) . '.xml';
+        return (new Response($xml, 200, ['Content-Type' => 'application/xml; charset=utf-8']))
+            ->header('Content-Disposition', 'attachment; filename="' . $nome . '"')->header('X-Content-Type-Options', 'nosniff')->noCache();
     }
 
     public function reemitir(Request $req): Response

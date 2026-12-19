@@ -6,12 +6,13 @@
 use Erp\Domain\Fiscal\Emissor;
 
 $this->layout('layouts/app', ['title' => $title]);
-$cor = ['RASCUNHO' => 'blue', 'ASSINADA' => 'yellow', 'ENVIADA' => 'yellow', 'AUTORIZADA' => 'green', 'REJEITADA' => 'red', 'DENEGADA' => 'red', 'CANCELADA' => 'gray'];
+$cor = ['RASCUNHO' => 'blue', 'ASSINADA' => 'yellow', 'ENVIADA' => 'yellow', 'AUTORIZADA' => 'green', 'REJEITADA' => 'red', 'DENEGADA' => 'red', 'CANCELADA' => 'gray', 'INUTILIZADA' => 'gray'];
 $mapa = [];
 foreach (Emissor::ROTULOS as $k => $r) {
     $mapa[$k] = [$r, $cor[$k]];
 }
-$acoes = $podeConfigurar ? '<a class="btn-secondary" href="' . e(url('/fiscal/configuracoes')) . '">' . icon('cog', 'h-4 w-4') . 'Configurações fiscais</a>' : '';
+$acoes = '<a class="btn-ghost" href="' . e(url('/fiscal/inutilizacoes')) . '">' . icon('ban', 'h-4 w-4') . 'Inutilizar numeração</a>';
+$acoes .= $podeConfigurar ? '<a class="btn-secondary" href="' . e(url('/fiscal/configuracoes')) . '">' . icon('cog', 'h-4 w-4') . 'Configurações fiscais</a>' : '';
 $filtrando = $f['q'] !== '' || $f['status'] !== '' || $f['de'] !== '' || $f['ate'] !== '';
 ?>
 <?php $this->insert('components/page-header', [

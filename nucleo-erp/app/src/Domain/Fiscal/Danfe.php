@@ -61,7 +61,7 @@ final class Danfe
         foreach ($x->query('//n:pag/n:detPag') ?: [] as $p) {
             if ($p instanceof DOMElement) {
                 $t = $v('n:tPag', $p);
-                $pags[] = ['meio' => $t === '99' ? ($v('n:xPag', $p) ?: 'Outros') : (Tabelas::MEIO_PAGAMENTO[$t] ?? $t), 'valor' => $v('n:vPag', $p)];
+                $pags[] = ['meio' => $t === '99' ? ($v('n:xPag', $p) ?: 'Outros') : (Tabelas::MEIO_PAGAMENTO[$t] ?? $t), 'valor' => $v('n:vPag', $p), 'a_prazo' => $v('n:indPag', $p) === '1'];
             }
         }
         $t = '//n:total/n:ICMSTot';

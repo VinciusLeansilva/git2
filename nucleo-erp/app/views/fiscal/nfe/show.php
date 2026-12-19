@@ -11,15 +11,16 @@ $id = (int) $n['id'];
 $st = (string) $n['status'];
 $homolog = (int) $n['ambiente'] === 2;
 $cores = ['RASCUNHO' => 'border-brand-500 bg-brand-50', 'ASSINADA' => 'border-warn bg-warn-soft', 'ENVIADA' => 'border-warn bg-warn-soft',
-    'AUTORIZADA' => 'border-good bg-good-soft', 'REJEITADA' => 'border-bad bg-bad-soft', 'DENEGADA' => 'border-bad bg-bad-soft', 'CANCELADA' => 'border-line bg-ink/[0.03]'];
+    'AUTORIZADA' => 'border-good bg-good-soft', 'REJEITADA' => 'border-bad bg-bad-soft', 'DENEGADA' => 'border-bad bg-bad-soft', 'CANCELADA' => 'border-line bg-ink/[0.03]',
+    'INUTILIZADA' => 'border-line bg-ink/[0.03]'];
 
 $acoes = '';
 if ($temXml) {
-    $acoes .= '<a class="btn-secondary" href="' . e(url('/fiscal/nfe/' . $id . '/xml')) . '">' . icon('download', 'h-4 w-4') . ($st === 'AUTORIZADA' ? 'Baixar XML autorizado' : 'Baixar XML') . '</a>';
+    $acoes .= '<a class="btn-secondary" href="' . e(url('/fiscal/nfe/' . $id . '/xml')) . '">' . icon('download', 'h-4 w-4') . (in_array($st, ['AUTORIZADA', 'CANCELADA'], true) && $n['xml_autorizado'] ? 'Baixar XML autorizado' : 'Baixar XML') . '</a>';
 }
 if ($temXml && $st !== 'REJEITADA') {
     $acoes .= '<a class="' . ($st === 'AUTORIZADA' ? 'btn-primary' : 'btn-secondary') . '" href="' . e(url('/fiscal/nfe/' . $id . '/danfe')) . '" target="_blank" rel="noopener">'
-        . icon('printer', 'h-4 w-4') . ($st === 'AUTORIZADA' ? 'DANFE' : 'Pré-visualizar DANFE') . '</a>';
+        . icon('printer', 'h-4 w-4') . (in_array($st, ['AUTORIZADA', 'CANCELADA'], true) ? 'DANFE' : 'Pré-visualizar DANFE') . '</a>';
 }
 if ($n['venda_id']) {
     $acoes .= '<a class="btn-ghost" href="' . e(url('/vendas/' . (int) $n['venda_id'])) . '">' . icon('cart', 'h-4 w-4') . 'Venda #' . e((string) $n['venda_numero']) . '</a>';
@@ -52,6 +53,10 @@ $rotulosHist = ['status' => 'Situação', 'numero' => 'Número', 'serie' => 'Sé
         </p>
       <?php elseif ($st === 'ASSINADA'): ?>
         <p class="mt-1 text-sm">Assinada e aguardando a SEFAZ. <?= e((string) $n['motivo_rejeicao']) ?></p>
+      <?php elseif ($st === 'CANCELADA'): ?>
+        <p class="mt-1 text-sm">Cancelada em <?= e(dt($n['cancelada_em'])) ?>: <?= e((string) $n['cancelamento_motivo']) ?>. A venda e o estoque não foram alterados<?= $n['venda_id'] && $n['venda_status'] !== 'CANCELADO' ? ' — <a class="link" href="' . e(url('/vendas/' . (int) $n['venda_id'])) . '">abrir a venda</a> para cancelá-la, se for o caso' : '' ?>.</p>
+      <?php elseif ($st === 'INUTILIZADA'): ?>
+        <p class="mt-1 text-sm">O número <?= (int) $n['numero'] ?> foi inutilizado na SEFAZ (protocolo <?= e((string) $n['protocolo']) ?>). Emita a venda em uma nova nota.</p>
       <?php elseif ($st === 'ENVIADA'): ?>
         <p class="mt-1 text-sm">A nota foi enviada e a SEFAZ não respondeu. Consulte a situação antes de transmitir de novo, para não gerar duplicidade.</p>
       <?php endif; ?>
@@ -60,6 +65,9 @@ $rotulosHist = ['status' => 'Situação', 'numero' => 'Número', 'serie' => 'Sé
       <div class="flex flex-wrap gap-2">
         <?php if ($st === 'ASSINADA'): ?>
           <form method="post" action="<?= e(url('/fiscal/nfe/' . $id . '/transmitir')) ?>" data-once><?= csrf_field() ?><button class="btn-primary"><?= icon('send', 'h-4 w-4') ?>Transmitir à SEFAZ</button></form>
+        <?php endif; ?>
+        <?php if (in_array($st, ['RASCUNHO', 'REJEITADA'], true) && can('fiscal.cancelar')): ?>
+          <a class="btn-ghost" href="<?= e(url('/fiscal/inutilizacoes', ['serie' => (int) $n['serie'], 'numero' => (int) $n['numero']])) ?>" title="Desistir desta nota e inutilizar o número na SEFAZ"><?= icon('ban', 'h-4 w-4') ?>Inutilizar o número</a>
         <?php endif; ?>
         <?php if (in_array($st, ['ENVIADA', 'ASSINADA'], true)): ?>
           <form method="post" action="<?= e(url('/fiscal/nfe/' . $id . '/consultar')) ?>" data-once><?= csrf_field() ?><button class="btn-secondary"><?= icon('refresh', 'h-4 w-4') ?>Consultar na SEFAZ</button></form>
@@ -84,6 +92,10 @@ $rotulosHist = ['status' => 'Situação', 'numero' => 'Número', 'serie' => 'Sé
     </div>
   <?php endif; ?>
 </section>
+
+<?php if ($st === 'AUTORIZADA' && ($podeEmitir || $podeCancelar)): ?>
+  <?php $this->insert('fiscal/nfe/_acoes_autorizada', ['n' => $n, 'horasCancelar' => $horasCancelar, 'podeCancelar' => $podeCancelar, 'podeEmitir' => $podeEmitir]) ?>
+<?php endif; ?>
 
 <?php if ($previa): ?>
   <section class="card mb-6" aria-labelledby="t-corrigir">
@@ -110,6 +122,7 @@ $rotulosHist = ['status' => 'Situação', 'numero' => 'Número', 'serie' => 'Sé
     <div class="card">
       <div class="tabs px-4" role="tablist" data-tabs>
         <button type="button" class="tab" role="tab" data-tab="itens">Itens <span class="count"><?= count($itens) ?></span></button>
+        <button type="button" class="tab" role="tab" data-tab="eventos" id="eventos">Eventos <span class="count"><?= count($eventos) ?></span></button>
         <button type="button" class="tab" role="tab" data-tab="transmissoes">Comunicação com a SEFAZ <span class="count"><?= count($transmissoes) ?></span></button>
         <button type="button" class="tab" role="tab" data-tab="historico">Histórico</button>
       </div>
@@ -133,6 +146,9 @@ $rotulosHist = ['status' => 'Situação', 'numero' => 'Número', 'serie' => 'Sé
             </tbody>
           </table>
         </div>
+      </div>
+      <div data-tab-panel="eventos" role="tabpanel" hidden>
+        <?php $this->insert('fiscal/nfe/_eventos', ['n' => $n, 'eventos' => $eventos, 'horasCancelar' => $horasCancelar, 'podeCancelar' => $podeCancelar, 'podeEmitir' => $podeEmitir]) ?>
       </div>
       <div data-tab-panel="transmissoes" role="tabpanel" hidden>
         <?php if (!$transmissoes): ?>

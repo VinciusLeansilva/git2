@@ -784,7 +784,7 @@ final class Titulos
      */
     public static function parcelasDoGrupo(array $t): array
     {
-        $sel = 'SELECT id, tipo, descricao, documento, parcela, parcelas, data_vencimento, valor_total, valor_liquidado, status, estornado FROM lancamentos';
+        $sel = 'SELECT id, tipo, descricao, documento, parcela, parcelas, data_vencimento, valor_total, valor_liquidado, status, estornado, sinal FROM lancamentos';
         if (!empty($t['parcelamento_id'])) {
             return DB::all($sel . ' WHERE parcelamento_id = ? AND sinal = 1 ORDER BY parcela, id', [$t['parcelamento_id']]);
         }

@@ -7,7 +7,11 @@
 use Erp\Domain\Fiscal\Tabelas;
 use Erp\Support\Dec;
 
-$val = static fn (string $k, mixed $padrao): string => (string) old($k, $padrao);
+// Valor reenviado (formulário com erro) ou o padrão calculado; campo vazio volta ao padrão para não emitir sem natureza.
+$val = static function (string $k, mixed $padrao): string {
+    $v = (string) old($k, $padrao);
+    return $v === '' && in_array($k, ['natureza_operacao', 'modalidade_frete'], true) ? (string) $padrao : $v;
+};
 ?>
 <div class="grid gap-4 sm:grid-cols-2">
   <div class="sm:col-span-2">

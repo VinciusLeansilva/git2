@@ -54,11 +54,15 @@ final class MontadorNfe
         $ide = self::el($doc, $inf, 'ide');
         self::campos($doc, $ide, [
             'cUF' => $n['cUF'], 'cNF' => $n['cNF'], 'natOp' => Texto::limpar($n['natOp'], 60), 'mod' => 55, 'serie' => $n['serie'],
-            'nNF' => $n['nNF'], 'dhEmi' => $n['dhEmi'], 'tpNF' => 1, 'idDest' => $n['idDest'], 'cMunFG' => $n['cMunFG'], 'tpImp' => 1,
-            'tpEmis' => 1, 'cDV' => substr((string) $n['chave'], -1), 'tpAmb' => $n['tpAmb'], 'finNFe' => 1, 'indFinal' => $n['indFinal'],
+            'nNF' => $n['nNF'], 'dhEmi' => $n['dhEmi'], 'tpNF' => (int) ($n['tpNF'] ?? 1), 'idDest' => $n['idDest'], 'cMunFG' => $n['cMunFG'], 'tpImp' => 1,
+            'tpEmis' => 1, 'cDV' => substr((string) $n['chave'], -1), 'tpAmb' => $n['tpAmb'], 'finNFe' => (int) ($n['finNFe'] ?? 1), 'indFinal' => $n['indFinal'],
             'indPres' => $n['indPres'], 'indIntermed' => in_array((int) $n['indPres'], [2, 3, 4, 9], true) ? 0 : null,
             'procEmi' => 0, 'verProc' => self::VER_PROC,
         ]);
+        foreach ($n['NFref'] ?? [] as $ref) {
+            // Retorno de industrialização/conserto: referencia a NF-e de remessa recebida.
+            self::el($doc, self::el($doc, $ide, 'NFref'), 'refNFe', (string) $ref);
+        }
 
         $e = $n['emit'];
         $emit = self::el($doc, $inf, 'emit');

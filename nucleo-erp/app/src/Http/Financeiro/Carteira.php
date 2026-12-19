@@ -28,7 +28,7 @@ final class Carteira
     public const SELECT = 'l.id, l.tipo, l.descricao, l.documento, l.parcela, l.parcelas, l.parceiro_id, p.nome AS parceiro, p.fantasia,
         l.plano_conta_id, pc.codigo AS pc_codigo, pc.nome AS pc_nome, pc.papel AS pc_papel, l.forma_pagamento_id, fp.nome AS forma, fp.tipo AS forma_tipo,
         l.conta_financeira_id, l.valor_total, l.valor_liquidado, (l.valor_total - l.valor_liquidado) AS saldo, l.data_emissao, l.data_competencia,
-        l.data_vencimento, l.data_pagamento, l.status, l.estornado, l.origem, l.origem_id, l.observacoes, l.demo, l.versao';
+        l.data_vencimento, l.data_pagamento, l.status, l.estornado, l.sinal, l.origem, l.origem_id, l.observacoes, l.demo, l.versao';
     private const FROM = 'FROM lancamentos l
         LEFT JOIN parceiros p ON p.id = l.parceiro_id
         LEFT JOIN plano_contas pc ON pc.id = l.plano_conta_id
@@ -150,35 +150,46 @@ final class Carteira
     }
 
     /**
-     * Rótulo e link da origem de cada título (pedido de venda, compra, ordem de produção…).
+     * Rótulo e link da origem de cada título (pedido de venda, compra, ordem de produção…) e da nota fiscal
+     * que o originou: NF-e emitida para a venda ou NF-e do fornecedor importada na compra.
      * @param list<array<string,mixed>> $rows
-     * @return array<int,array{rotulo:string,url:?string}> por id do título
+     * @return array<int,array{rotulo:string,url:?string,nota:?string,nota_url:?string}> por id do título
      */
     public static function origens(array $rows): array
     {
-        $fontes = [
-            'VENDA' => ['vendas', 'Pedido #', '/vendas/', 'vendas.ver'],
-            'COMPRA' => ['compras', 'Compra #', '/compras/', 'compras.ver'],
-            'PRODUCAO' => ['producao_ordens', 'OP #', '/producao/ordens/', 'producao.ver'],
-        ];
-        $numeros = [];
-        foreach ($fontes as $origem => [$tabela]) {
-            $ids = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['origem_id'], array_filter($rows, static fn (array $r): bool => $r['origem'] === $origem && $r['origem_id']))));
-            if ($ids) {
-                foreach (DB::all("SELECT id, numero FROM $tabela WHERE id IN (" . DB::in($ids) . ')', $ids) as $n) {
-                    $numeros[$origem][(int) $n['id']] = (string) $n['numero'];
-                }
+        $ids = static function (string $origem) use ($rows): array {
+            return array_values(array_unique(array_map(static fn (array $r): int => (int) $r['origem_id'],
+                array_filter($rows, static fn (array $r): bool => $r['origem'] === $origem && (int) $r['origem_id'] > 0))));
+        };
+        $info = ['VENDA' => [], 'COMPRA' => [], 'PRODUCAO' => []];
+        if ($v = $ids('VENDA')) {
+            foreach (DB::all('SELECT v.id, v.numero, (SELECT CONCAT(n.id, \'|\', n.numero, \'|\', n.serie) FROM nfes n WHERE n.venda_id = v.id AND n.status = \'AUTORIZADA\' ORDER BY n.id DESC LIMIT 1) AS nota
+                              FROM vendas v WHERE v.id IN (' . DB::in($v) . ')', $v) as $r) {
+                $nota = $r['nota'] ? explode('|', (string) $r['nota']) : null;
+                $info['VENDA'][(int) $r['id']] = ['Pedido #' . $r['numero'], $nota ? 'NF-e ' . $nota[1] . ' série ' . $nota[2] : null, $nota ? '/fiscal/nfe/' . $nota[0] : null];
             }
         }
+        if ($c = $ids('COMPRA')) {
+            foreach (DB::all('SELECT id, numero, nfe_numero, nfe_serie FROM compras WHERE id IN (' . DB::in($c) . ')', $c) as $r) {
+                $info['COMPRA'][(int) $r['id']] = ['Compra #' . $r['numero'], $r['nfe_numero'] ? 'NF-e ' . $r['nfe_numero'] . ($r['nfe_serie'] !== null ? ' série ' . $r['nfe_serie'] : '') . ' do fornecedor' : null, null];
+            }
+        }
+        if ($o = $ids('PRODUCAO')) {
+            foreach (DB::all('SELECT id, numero FROM producao_ordens WHERE id IN (' . DB::in($o) . ')', $o) as $r) {
+                $info['PRODUCAO'][(int) $r['id']] = ['OP #' . $r['numero'], null, null];
+            }
+        }
+        $links = ['VENDA' => ['/vendas/', 'vendas.ver'], 'COMPRA' => ['/compras/', 'compras.ver'], 'PRODUCAO' => ['/producao/ordens/', 'producao.ver']];
         $out = [];
         foreach ($rows as $r) {
             $origem = (string) $r['origem'];
-            $id = (int) $r['origem_id'];
-            if (isset($fontes[$origem]) && $id > 0) {
-                [, $prefixo, $url, $perm] = $fontes[$origem];
-                $out[(int) $r['id']] = ['rotulo' => $prefixo . ($numeros[$origem][$id] ?? $id), 'url' => Auth::can($perm) ? $url . $id : null];
+            $oid = (int) $r['origem_id'];
+            if (isset($links[$origem]) && $oid > 0) {
+                [$rotulo, $nota, $notaUrl] = $info[$origem][$oid] ?? [Titulos::ORIGENS[$origem] . ' #' . $oid, null, null];
+                $out[(int) $r['id']] = ['rotulo' => $rotulo, 'url' => Auth::can($links[$origem][1]) ? $links[$origem][0] . $oid : null,
+                    'nota' => $nota, 'nota_url' => $notaUrl !== null && Auth::can('fiscal.ver') ? $notaUrl : null];
             } elseif ($origem !== 'MANUAL') {
-                $out[(int) $r['id']] = ['rotulo' => Titulos::ORIGENS[$origem] ?? ucfirst(mb_strtolower($origem)), 'url' => null];
+                $out[(int) $r['id']] = ['rotulo' => Titulos::ORIGENS[$origem] ?? ucfirst(mb_strtolower($origem)), 'url' => null, 'nota' => null, 'nota_url' => null];
             }
         }
         return $out;
