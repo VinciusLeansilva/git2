@@ -50,6 +50,8 @@ final class Rejeicoes
         302 => ['Uso Denegado: Irregularidade fiscal do destinatário', 'O cliente está com a inscrição estadual irregular.', 'Consulte a situação cadastral do cliente. O número fica denegado e não pode ser reutilizado.', null],
         303 => ['Uso Denegado: Destinatário não habilitado a operar na UF', 'O cliente não está habilitado a operar.', 'Consulte a situação cadastral do cliente. O número fica denegado e não pode ser reutilizado.', null],
         502 => ['Erro na Chave de Acesso - Campo Id não corresponde à concatenação dos campos correspondentes', 'A chave de acesso não confere com os dados da nota.', 'Reemita a nota.', null],
+        518 => ['CFOP de entrada para NF-e de saída', 'A nota é de saída (tpNF 1) mas o item tem CFOP de entrada (1xxx/2xxx).', 'Confira o tipo da nota e o CFOP do item e reemita.', 'itens'],
+        519 => ['CFOP de saída para NF-e de entrada', 'A nota é de entrada (tpNF 0) mas o item tem CFOP de saída (5xxx/6xxx).', 'Confira o tipo da nota e o CFOP do item e reemita.', 'itens'],
         523 => ['CFOP não é de Operação Estadual e UF emitente igual à UF destinatário', 'Venda dentro do estado com CFOP interestadual (6xxx).', 'Confira a UF do cliente e o grupo tributário do produto e reemita.', 'destinatario'],
         524 => ['CFOP de Operação Estadual e UF emitente difere da UF destinatário', 'Venda para outro estado com CFOP estadual (5xxx).', 'Confira a UF do cliente e o grupo tributário do produto e reemita.', 'destinatario'],
         531 => ['Total da BC ICMS difere do somatório dos itens', 'Os totais da nota não batem com os itens.', 'Reemita; se persistir, acione o suporte.', null],

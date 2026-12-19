@@ -228,10 +228,17 @@ final class SefazSimulada implements SefazTransporte
             $n = (int) $det->getAttribute('nItem');
             $d = static fn (string $q): string => trim((string) $x->evaluate('string(' . $q . ')', $det));
             $cfop = $d('n:prod/n:CFOP');
-            if ($ufEmit === $ufDest && $cfop[0] === '6') {
+            $entrada = $v('//n:ide/n:tpNF') === '0';
+            if (!$entrada && in_array($cfop[0], ['1', '2', '3'], true)) {
+                return [518, Rejeicoes::textoOficial(518) . " [nItem:$n]"];
+            }
+            if ($entrada && in_array($cfop[0], ['5', '6', '7'], true)) {
+                return [519, Rejeicoes::textoOficial(519) . " [nItem:$n]"];
+            }
+            if ($ufEmit === $ufDest && in_array($cfop[0], ['6', '2'], true)) {
                 return [523, Rejeicoes::textoOficial(523) . " [nItem:$n]"];
             }
-            if ($ufEmit !== $ufDest && $cfop[0] === '5') {
+            if ($ufEmit !== $ufDest && in_array($cfop[0], ['5', '1'], true)) {
                 return [524, Rejeicoes::textoOficial(524) . " [nItem:$n]"];
             }
             $ncm = $d('n:prod/n:NCM');

@@ -61,7 +61,7 @@ final class Empresa
     {
         $e = self::atual();
         if (!$e) {
-            throw new HttpException(409, 'Nenhuma empresa ativa. Cadastre uma empresa em Administração › Empresas.');
+            throw new HttpException(409, 'Seu usuário não tem acesso a nenhuma empresa ativa. Peça ao administrador para liberar o acesso em Administração › Usuários.');
         }
         return (int) $e['id'];
     }
