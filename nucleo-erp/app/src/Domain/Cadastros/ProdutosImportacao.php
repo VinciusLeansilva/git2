@@ -25,7 +25,8 @@ final class ProdutosImportacao
     /** Cabeçalho do modelo: chave normalizada (Csv::read) => [rótulo, campo do cadastro]. */
     public const COLUNAS = [
         'tipo' => ['Tipo', 'tipo'], 'codigo' => ['Código', 'codigo'], 'descricao' => ['Descrição', 'nome'], 'ean' => ['EAN', 'gtin'],
-        'unidade' => ['Unidade', 'unidade'], 'fracionavel' => ['Fracionável', 'fracionavel'], 'categoria' => ['Categoria', 'categoria_id'],
+        'unidade' => ['Unidade', 'unidade'], 'fracionavel' => ['Fracionável', 'fracionavel'],
+        'unidade_tributavel' => ['Unidade tributável', 'unidade_tributavel'], 'fator_tributavel' => ['Fator tributável', 'fator_tributavel'], 'categoria' => ['Categoria', 'categoria_id'],
         'marca' => ['Marca', 'marca'], 'ncm' => ['NCM', 'ncm'], 'cest' => ['CEST', 'cest'], 'origem' => ['Origem', 'origem'],
         'grupo_tributario' => ['Grupo tributário', 'grupo_tributario_id'], 'preco_de_venda' => ['Preço de venda', 'preco_venda'],
         'custo' => ['Custo', 'custo_referencia'], 'margem_desejada' => ['Margem desejada (%)', 'margem_alvo_percentual'],
@@ -48,9 +49,9 @@ final class ProdutosImportacao
     public static function modelo(): string
     {
         return Csv::toString(array_column(self::COLUNAS, 0), [
-            ['Produto', 'EXEMPLO-001', 'Coluna-guia temperada Ø25 × 150 mm', '7894900011517', 'UN', 'Não', 'Componentes para moldes', 'Marca do fabricante', '73269090', '',
+            ['Produto', 'EXEMPLO-001', 'Coluna-guia temperada Ø25 × 150 mm', '7894900011517', 'UN', 'Não', '', '', 'Componentes para moldes', 'Marca do fabricante', '73269090', '',
                 '0', 'Simples Nacional — revenda de mercadorias', '118,90', '62,50', '45', '', '', '', 'Sim', '10', '40', 'A-03', '0,42', '0,40', '', 'Apague esta linha'],
-            ['Serviço', 'EXEMPLO-002', 'Retífica plana (hora)', '', 'H', 'Sim', 'Serviços de ferramentaria', '', '', '',
+            ['Serviço', 'EXEMPLO-002', 'Retífica plana (hora)', '', 'H', 'Sim', '', '', 'Serviços de ferramentaria', '', '', '',
                 '0', '', '160,00', '', '', '', '', '', 'Não', '', '', '', '', '', '', 'Apague esta linha'],
         ]);
     }

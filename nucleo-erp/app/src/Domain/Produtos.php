@@ -165,8 +165,11 @@ final class Produtos
         // Antes da migração 110 (bancos ainda não migrados) a unidade decide sozinha.
         $frac = self::temColuna('produtos', 'fracionavel') ? 'COALESCE(p.fracionavel, u.fracionavel, 0)' : 'COALESCE(u.fracionavel, 0)';
         $cols = "p.id, p.tipo, p.codigo, p.gtin, p.nome, p.unidade, p.preco_venda, p.preco_promocional, p.promocao_inicio, p.promocao_fim,
-                 p.custo_referencia, p.controla_estoque, p.estoque_minimo, $frac AS fracionavel, s.quantidade AS saldo, s.reservado AS saldo_reservado";
+                 p.custo_referencia, p.controla_estoque, p.estoque_minimo, $frac AS fracionavel, s.quantidade AS saldo, s.reservado AS saldo_reservado,
+                 p.ncm, p.cest, p.origem, p.grupo_tributario_id, g.cfop_interno, g.cfop_interestadual"
+            . (self::temColuna('produtos', 'unidade_tributavel') ? ', p.unidade_tributavel, p.fator_tributavel' : ', NULL AS unidade_tributavel, NULL AS fator_tributavel');
         $joins = ' LEFT JOIN unidades_medida u ON u.sigla = p.unidade LEFT JOIN categorias_produto c ON c.id = p.categoria_id'
+            . ' LEFT JOIN grupos_tributarios g ON g.id = p.grupo_tributario_id'
             . ' LEFT JOIN estoque_saldos s ON s.produto_id = p.id AND s.deposito_id = ?';
         $params = [$ctx['deposito_id']];
         if ($ctx['fornecedor_id'] !== null) {
@@ -291,6 +294,14 @@ final class Produtos
             'sob_encomenda' => !$servico && !$controla,
             'ultimo_custo' => $ctx['custos'] ? Dec::e4((string) $r['custo_referencia']) : null,
             'deposito_id' => $ctx['deposito_id'],
+            // Dados fiscais do item para a NF-e (fator_tributavel: qTrib = quantidade x fator, escala 6).
+            'fiscal' => [
+                'ncm' => $r['ncm'] ?? null, 'cest' => $r['cest'] ?? null, 'origem' => (int) ($r['origem'] ?? 0),
+                'grupo_tributario_id' => $r['grupo_tributario_id'] !== null ? (int) $r['grupo_tributario_id'] : null,
+                'cfop_interno' => $r['cfop_interno'] ?? null, 'cfop_interestadual' => $r['cfop_interestadual'] ?? null,
+                'unidade_tributavel' => $r['unidade_tributavel'] ?? $r['unidade'],
+                'fator_tributavel' => $r['fator_tributavel'] !== null ? Dec::toScaled((string) $r['fator_tributavel'], 6) : 1_000_000,
+            ],
         ];
         if ($ctx['fornecedor_id'] !== null) {
             $item['fornecedor'] = $r['pf_id'] === null ? null : [

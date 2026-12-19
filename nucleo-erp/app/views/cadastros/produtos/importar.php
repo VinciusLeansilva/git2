@@ -48,7 +48,7 @@ $ajuda = [
     </form>
   </div>
   <details class="card mt-6">
-    <summary class="card-header cursor-pointer"><h2 class="card-title">Colunas aceitas</h2><span class="text-xs text-ink-muted">Só "Descrição" é obrigatória; colunas a mais são ignoradas.</span></summary>
+    <summary class="card-header cursor-pointer"><h2 class="card-title">Colunas aceitas</h2><span class="text-xs text-ink-muted">Obrigatórias: "Descrição" e, nos produtos, "NCM" e "Grupo tributário" (exigidos pela NF-e). Colunas a mais são ignoradas.</span></summary>
     <div class="table-wrap">
       <table class="table table-compact">
         <thead><tr><th>Coluna</th><th>O que informar</th></tr></thead>

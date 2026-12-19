@@ -223,4 +223,16 @@ final class ProdutosApiTest extends CadastrosTestCase
         self::assertFalse(Produtos::gtinValido('12345'));
         self::assertFalse(Produtos::gtinValido('40063813339A1'));
     }
+
+    public function testItemTrazDadosFiscaisParaANfe(): void
+    {
+        $id = self::novoProduto('Bloco de aço fiscal CADF', ['ncm' => '72249000', 'origem' => 1, 'grupo_tributario_id' => 2,
+            'unidade_tributavel' => 'KG', 'fator_tributavel' => '2.500000']);
+        $codigo = (string) DB::val('SELECT codigo FROM produtos WHERE id = ?', [$id]);
+        $f = Produtos::porCodigo($codigo)['fiscal'] ?? null;
+        self::assertSame(['72249000', 1, 2, '5102', '6102', 'KG', 2_500_000], [$f['ncm'], $f['origem'], $f['grupo_tributario_id'],
+            $f['cfop_interno'], $f['cfop_interestadual'], $f['unidade_tributavel'], $f['fator_tributavel']]);
+        $outro = Produtos::porCodigo((string) DB::val('SELECT codigo FROM produtos WHERE id = ?', [self::novoProduto('Sem unidade tributável CADF')]));
+        self::assertSame(['UN', 1_000_000], [$outro['fiscal']['unidade_tributavel'] ?? null, $outro['fiscal']['fator_tributavel'] ?? null]);
+    }
 }

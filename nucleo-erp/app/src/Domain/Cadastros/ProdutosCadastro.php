@@ -88,13 +88,36 @@ final class ProdutosCadastro
         $frac = $in['fracionavel'] ?? null;
         $frac = $frac === null || $frac === '' ? null : (self::sim($frac) ? 1 : 0);
 
+        // Dados que a NF-e exige do item: NCM, CEST (com ST), origem, grupo (CST/CFOP) e unidade tributável.
         $ncm = $dig('ncm');
-        if ($ncm !== '' && strlen($ncm) !== 8) {
-            $e['ncm'] = 'O NCM tem 8 dígitos.';
+        if ($ncm === '' && !$servico) {
+            $e['ncm'] = 'Informe o NCM: sem ele a NF-e é rejeitada (8 dígitos, ex.: 8480.71.00).';
+        } elseif ($ncm !== '' && strlen($ncm) !== 8) {
+            $e['ncm'] = 'O NCM tem 8 dígitos (ex.: 8480.71.00).';
+        } elseif ($ncm !== '' && ((int) substr($ncm, 0, 2) < 1 || (int) substr($ncm, 0, 2) > 97)) {
+            $e['ncm'] = 'NCM inválido: o capítulo (2 primeiros dígitos) vai de 01 a 97.';
+        }
+        if (!$servico && $grupo === null && !isset($e['grupo_tributario_id'])) {
+            $e['grupo_tributario_id'] = 'Escolha o grupo tributário: ele define CST e CFOP da NF-e.';
         }
         $cest = $dig('cest');
         if ($cest !== '' && strlen($cest) !== 7) {
-            $e['cest'] = 'O CEST tem 7 dígitos.';
+            $e['cest'] = 'O CEST tem 7 dígitos (ex.: 01.999.00).';
+        } elseif ($cest === '' && !$servico && $grupo !== null && self::grupoComSt($grupo)) {
+            $e['cest'] = 'Este grupo tributário tem substituição tributária: informe o CEST.';
+        }
+        $uTrib = mb_strtoupper(trim((string) ($in['unidade_tributavel'] ?? '')));
+        $fatorTrib = null;
+        if ($uTrib !== '' && $uTrib !== $unidade) {
+            if (!DB::val('SELECT 1 FROM unidades_medida WHERE sigla = ? AND (ativo = 1 OR sigla = ?)', [$uTrib, (string) ($atual['unidade_tributavel'] ?? '')])) {
+                $e['unidade_tributavel'] = 'Escolha uma unidade de medida cadastrada.';
+            }
+            $fatorTrib = Dec::parse(trim((string) ($in['fator_tributavel'] ?? '')), 6);
+            if ($fatorTrib === null || $fatorTrib <= 0) {
+                $e['fator_tributavel'] = sprintf('Informe quantos %s equivalem a 1 %s (maior que zero).', $uTrib, $unidade !== '' ? $unidade : 'unidade comercial');
+            }
+        } else {
+            $uTrib = '';
         }
         $origem = trim((string) ($in['origem'] ?? '0'));
         if ($origem === '' || !ctype_digit($origem) || !isset(self::ORIGENS[(int) $origem])) {
@@ -152,7 +175,9 @@ final class ProdutosCadastro
             'tipo' => $tipo, 'codigo' => $codigo, 'gtin' => $gtin !== '' ? $gtin : null, 'nome' => $nome, 'descricao' => $txt('descricao', 2000),
             'observacoes' => $txt('observacoes', 5000), 'categoria_id' => $categoria, 'marca' => $txt('marca', 60), 'unidade' => $unidade,
             'fracionavel' => $frac, 'ncm' => !$servico && $ncm !== '' ? $ncm : null, 'cest' => !$servico && $cest !== '' ? $cest : null,
-            'origem' => (int) $origem, 'grupo_tributario_id' => $grupo, 'preco_venda' => Dec::money($preco),
+            'origem' => (int) $origem, 'grupo_tributario_id' => $grupo,
+            'unidade_tributavel' => !$servico && $uTrib !== '' ? $uTrib : null,
+            'fator_tributavel' => !$servico && $uTrib !== '' && $fatorTrib !== null ? Dec::fromScaled($fatorTrib, 6) : null, 'preco_venda' => Dec::money($preco),
             'preco_promocional' => $promo !== null ? Dec::money($promo) : null, 'promocao_inicio' => $ini ?: null, 'promocao_fim' => $fim ?: null,
             'controla_estoque' => $controla ? 1 : 0, 'estoque_minimo' => Dec::qty($controla ? $min : 0),
             'estoque_maximo' => $controla && $max !== null ? Dec::qty($max) : null, 'localizacao' => $controla ? $txt('localizacao', 40) : null,
@@ -200,6 +225,15 @@ final class ProdutosCadastro
      * NCM, grupo tributário e unidade mais comuns.
      * @return array{codigo:string,ncm:?string,grupo_tributario_id:?int,unidade:?string}
      */
+    /** CST/CSOSN do ICMS com substituição tributária (CEST obrigatório no item). */
+    public const CST_ST = ['10', '30', '60', '70', '201', '202', '203', '500'];
+
+    public static function grupoComSt(int $grupoId): bool
+    {
+        $cst = DB::val('SELECT icms_cst FROM grupos_tributarios WHERE id = ?', [$grupoId]);
+        return $cst !== null && in_array((string) $cst, self::CST_ST, true);
+    }
+
     public static function sugestoes(?int $categoriaId, string $tipo = 'PRODUTO'): array
     {
         $prefixos = [];

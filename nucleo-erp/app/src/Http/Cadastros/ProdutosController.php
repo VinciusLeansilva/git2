@@ -57,6 +57,7 @@ final class ProdutosController extends Controller
             foreach ($rows as $r) {
                 yield [
                     $r['tipo'] === 'SERVICO' ? 'Serviço' : 'Produto', $r['codigo'], $r['nome'], $r['gtin'], $r['unidade'], $sn($r['fracionavel'] ?? null),
+                    $r['unidade_tributavel'] ?? '', isset($r['fator_tributavel']) ? $num($r['fator_tributavel'], 6) : '',
                     $cats[(int) $r['categoria_id']] ?? '', $r['marca'], $r['ncm'], $r['cest'], $r['origem'], $grupos[(int) $r['grupo_tributario_id']] ?? '',
                     money($r['preco_venda'], false), $custos ? $num($r['custo_referencia'], 4) : '', $custos ? $num($r['margem_alvo_percentual'], 4) : '',
                     $r['preco_promocional'] !== null ? money($r['preco_promocional'], false) : '', d($r['promocao_inicio']), d($r['promocao_fim']),
@@ -176,6 +177,12 @@ final class ProdutosController extends Controller
         }
         $sug = ProdutosCadastro::sugestoes($p['categoria_id'] ? (int) $p['categoria_id'] : null, (string) $p['tipo']);
         $p['codigo'] = $sug['codigo'];
+        if ($copiaDe === null) {
+            // Item novo herda o padrão fiscal da categoria (NCM, grupo/CFOP e unidade mais usados nela).
+            $p['ncm'] = $sug['ncm'];
+            $p['grupo_tributario_id'] = $sug['grupo_tributario_id'];
+            $p['unidade'] = $sug['unidade'] ?? ($p['tipo'] === 'SERVICO' ? 'H' : 'UN');
+        }
         return $this->form($p, $fornecedores, $copiaDe);
     }
 
