@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Erp\Core\Router;
 use Erp\Http\Compras\ComprasController as C;
 use Erp\Http\Compras\ImportacaoController as I;
+use Erp\Http\Estoque\EstoqueController as E;
 
 /** Suprimentos: pedidos de compra, recebimento e estoque (posição, kardex e movimentações). */
 return static function (Router $r): void {
@@ -30,6 +31,12 @@ return static function (Router $r): void {
     $r->get('/compras/importar-xml/{id:\d+}/xml', [I::class, 'xml'], $imp);
     $r->post('/compras/importar-xml/{id:\d+}/confirmar', [I::class, 'confirmar'], $imp);
     $r->post('/compras/importar-xml/{id:\d+}/descartar', [I::class, 'descartar'], $imp);
+
+    // Estoque: posição e kardex.
+    $r->get('/estoque', [E::class, 'index'], ['perm' => 'estoque.ver']);
+    $r->get('/estoque/exportar.csv', [E::class, 'exportar'], ['perm' => 'estoque.ver']);
+    $r->get('/estoque/produtos/{id:\d+}', [E::class, 'kardex'], ['perm' => 'estoque.ver']);
+    $r->get('/estoque/produtos/{id:\d+}/kardex.csv', [E::class, 'exportarKardex'], ['perm' => 'estoque.ver']);
 
     $r->post('/api/compras/calcular', [C::class, 'calcular'], ['perm' => 'compras.criar']);
     $r->get('/api/compras/custos', [C::class, 'custos'], ['perm' => 'compras.criar']);

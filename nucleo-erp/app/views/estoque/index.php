@@ -99,7 +99,7 @@ $stat = static fn (string $filtro): string => e(url('/estoque' . qs(['filtro' =>
           ?>
             <tr class="row-link" data-href="<?= e(url('/estoque/produtos/' . (int) $r['id'])) ?>">
               <?php if ($podeComprar): ?><td data-no-row-link><input type="checkbox" name="sel[]" value="<?= (int) $r['id'] ?>" data-check aria-label="Selecionar <?= e($r['codigo']) ?>"></td><?php endif; ?>
-              <td>
+              <td class="min-w-[280px]">
                 <a class="link font-medium" href="<?= e(url('/estoque/produtos/' . (int) $r['id'])) ?>"><?= e($r['codigo']) ?></a>
                 <span><?= e($r['nome']) ?></span>
                 <p class="text-xs text-ink-muted"><?= e(implode(' · ', array_filter([$r['categoria'], $r['localizacao'] ? 'local ' . $r['localizacao'] : null]))) ?></p>
@@ -117,7 +117,7 @@ $stat = static fn (string $filtro): string => e(url('/estoque' . qs(['filtro' =>
               </td>
               <?php if ($verCustos): ?>
                 <td class="tnum text-right"><?= e(Dec::format(EC::custoMedio($r), 4, 2, 4)) ?></td>
-                <td class="tnum text-right"><?= e(money($r['valor'])) ?></td>
+                <td class="tnum text-right whitespace-nowrap"><?= e(money($r['valor'])) ?></td>
               <?php endif; ?>
             </tr>
           <?php endforeach; ?>

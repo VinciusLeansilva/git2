@@ -134,7 +134,7 @@ final class Previa
 
         // Itens: rateio do desconto geral (todos os itens) e do frete/outras despesas (só mercadorias)
         $linhas = DB::all(
-            'SELECT vi.*, p.tipo AS produto_tipo, p.codigo, p.gtin, p.ncm, p.cest, p.origem, p.peso_bruto_kg, p.peso_liquido_kg, p.grupo_tributario_id,
+            'SELECT vi.*, p.tipo AS produto_tipo, p.codigo, p.gtin, p.ncm, p.cest, p.origem, p.peso_bruto_kg, p.peso_liquido_kg, p.grupo_tributario_id, p.unidade_tributavel, p.fator_tributavel,
                     gt.nome AS gt_nome, gt.icms_cst, gt.icms_aliquota, gt.icms_reducao_bc, gt.pis_cst, gt.pis_aliquota, gt.cofins_cst, gt.cofins_aliquota,
                     gt.ipi_cst, gt.ipi_enquadramento, gt.ipi_aliquota, gt.cfop_interno, gt.cfop_interestadual
              FROM vendas_itens vi JOIN produtos p ON p.id = vi.produto_id LEFT JOIN grupos_tributarios gt ON gt.id = p.grupo_tributario_id
@@ -219,6 +219,8 @@ final class Previa
                 'produto_id' => (int) $l['produto_id'], 'grupo' => $l['gt_nome'], 'cProd' => (string) $l['codigo'],
                 'cEAN' => $gtin !== '' && SefazSimulada::gtinValido($gtin) ? $gtin : 'SEM GTIN', 'xProd' => (string) $l['descricao'], 'NCM' => $ncm,
                 'CEST' => preg_match('/^\d{7}$/', (string) $l['cest']) ? (string) $l['cest'] : '', 'CFOP' => $cfop, 'uCom' => (string) $l['unidade'],
+                'uTrib' => trim((string) $l['unidade_tributavel']), 'fatorTrib' => $l['fator_tributavel'] !== null && Dec::toScaled((string) $l['fator_tributavel'], 6) > 0
+                    ? Dec::toScaled((string) $l['fator_tributavel'], 6) : 1_000_000,
                 'qCom' => $qtd, 'vUnCom' => $unit, 'vProd' => $vProd, 'vDesc' => $vDesc, 'vFrete' => $vFrete, 'vOutro' => $vOutro,
                 'icms' => $t['icms'], 'pis' => $t['pis'], 'cofins' => $t['cofins'], 'ipi' => $t['ipi'],
                 'xPed' => $venda['referencia_cliente'] ?? null, 'nItemPed' => count($itens) + 1,

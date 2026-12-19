@@ -151,10 +151,20 @@ final class MontadorNfe
         $prod = self::el($doc, $det, 'prod');
         $qCom = Dec::fromScaled((int) $it['qCom'] * 10, 4);
         $vUn = Dec::fromScaled((int) $it['vUnCom'], 2);
+        // Unidade tributável (ex.: venda em CJ, tributação em UN; chapa em PC, tributação em KG): qTrib = qCom × fator.
+        $fator = (int) ($it['fatorTrib'] ?? 1_000_000);
+        $uTrib = Texto::limpar((string) (($it['uTrib'] ?? '') ?: $it['uCom']), 6);
+        if ($fator === 1_000_000 && $uTrib === Texto::limpar($it['uCom'], 6)) {
+            [$qTrib, $vUnTrib] = [$qCom, $vUn];
+        } else {
+            $q4 = self::qTrib4((int) $it['qCom'], $fator);
+            $qTrib = Dec::fromScaled($q4, 4);
+            $vUnTrib = self::divisao((int) $it['vProd'] * 100, $q4, 10);
+        }
         self::campos($doc, $prod, [
             'cProd' => Texto::limpar($it['cProd'], 60), 'cEAN' => $it['cEAN'], 'xProd' => Texto::limpar($it['xProd'], 120), 'NCM' => $it['NCM'],
             'CEST' => $it['CEST'] ?: null, 'CFOP' => $it['CFOP'], 'uCom' => Texto::limpar($it['uCom'], 6), 'qCom' => $qCom, 'vUnCom' => $vUn,
-            'vProd' => self::m($it['vProd']), 'cEANTrib' => $it['cEAN'], 'uTrib' => Texto::limpar($it['uCom'], 6), 'qTrib' => $qCom, 'vUnTrib' => $vUn,
+            'vProd' => self::m($it['vProd']), 'cEANTrib' => $it['cEAN'], 'uTrib' => $uTrib, 'qTrib' => $qTrib, 'vUnTrib' => $vUnTrib,
             'vFrete' => $it['vFrete'] > 0 ? self::m($it['vFrete']) : null, 'vDesc' => $it['vDesc'] > 0 ? self::m($it['vDesc']) : null,
             'vOutro' => $it['vOutro'] > 0 ? self::m($it['vOutro']) : null, 'indTot' => 1,
             'xPed' => !empty($it['xPed']) ? Texto::limpar($it['xPed'], 15) : null, 'nItemPed' => !empty($it['xPed']) && !empty($it['nItemPed']) ? $it['nItemPed'] : null,
@@ -294,6 +304,38 @@ final class MontadorNfe
         }
         $pai->appendChild($e);
         return $e;
+    }
+
+    /** Quantidade tributável em 4 casas: qCom (milésimos) × fator (6 casas). */
+    public static function qTrib4(int $qComMilli, int $fatorE6): int
+    {
+        return Dec::mulDiv($qComMilli * 10, $fatorE6, 1_000_000);
+    }
+
+    /**
+     * a ÷ b com até $casas decimais (a e b na mesma escala), por divisão longa — sem ponto flutuante nem estouro.
+     * Zeros finais removidos, mínimo de 2 casas.
+     */
+    public static function divisao(int $a, int $b, int $casas): string
+    {
+        if ($b <= 0) {
+            return '0.00';
+        }
+        $int = intdiv($a, $b);
+        $r = $a % $b;
+        $dec = '';
+        for ($i = 0; $i < $casas; $i++) {
+            $r *= 10;
+            $dec .= (string) intdiv($r, $b);
+            $r %= $b;
+        }
+        if ($r * 2 >= $b) { // arredonda a última casa
+            $n = Dec::toScaled($int . '.' . $dec, $casas) + 1;
+            $s = Dec::fromScaled($n, $casas);
+            [$int, $dec] = explode('.', $s) + [1 => ''];
+        }
+        $dec = rtrim($dec, '0');
+        return $int . '.' . str_pad($dec, 2, '0');
     }
 
     private static function m(int $cents): string

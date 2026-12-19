@@ -508,6 +508,31 @@ final class Ordens
 
     // ---------------------------------------------------------------- leitura
 
+    /**
+     * Leitura simples da OP para outras frentes (ex.: NF-e de remessa para tratamento térmico).
+     * @return array{id:int,numero:int,status:string,descricao:string,quantidade:string,cliente_id:?int,cliente_nome:?string,produto_id:?int,produto_codigo:?string,produto_nome:?string,venda_id:?int,venda_numero:?int,prazo_entrega:?string}|null
+     */
+    public static function leitura(int $id): ?array
+    {
+        $o = DB::one(
+            'SELECT o.id, o.numero, o.status, o.descricao, o.quantidade, o.cliente_id, p.nome AS cliente_nome, o.produto_id, pr.codigo AS produto_codigo, pr.nome AS produto_nome,
+                    o.venda_id, v.numero AS venda_numero, o.prazo_entrega
+             FROM producao_ordens o LEFT JOIN parceiros p ON p.id = o.cliente_id LEFT JOIN produtos pr ON pr.id = o.produto_id LEFT JOIN vendas v ON v.id = o.venda_id
+             WHERE o.id = ? AND o.empresa_id = ?',
+            [$id, Empresa::id()]
+        );
+        if (!$o) {
+            return null;
+        }
+        foreach (['id', 'numero'] as $k) {
+            $o[$k] = (int) $o[$k];
+        }
+        foreach (['cliente_id', 'produto_id', 'venda_id', 'venda_numero'] as $k) {
+            $o[$k] = $o[$k] !== null ? (int) $o[$k] : null;
+        }
+        return $o;
+    }
+
     /** Progresso (0–100) por minutos previstos das etapas concluídas. */
     public static function progresso(int $id): int
     {

@@ -157,6 +157,18 @@ final class EmissaoNfeTest extends FiscalTestCase
         self::assertSame(0, (int) DB::val('SELECT COUNT(*) FROM nfes WHERE venda_id = ?', [$falha]));
     }
 
+    public function testUnidadeTributavelComFator(): void
+    {
+        // Jogo de 4 colunas-guia vendido em CJ e tributado em UN (fator 4).
+        $p = self::item('300.00', '84807900');
+        DB::update('produtos', ['unidade' => 'CJ', 'unidade_tributavel' => 'UN', 'fator_tributavel' => '4.000000'], 'id = ?', [$p]);
+        $r = Emissor::emitir(self::vendaFaturada(self::cliente(), [[$p, 3_000]]));
+        $x = self::xpath((string) Arquivos::ler((string) DB::val('SELECT xml_arquivo FROM nfes WHERE id = ?', [$r['nfe_id']])));
+        self::assertSame(['CJ', '3.0000', '300.00'], [self::v($x, '//n:prod/n:uCom'), self::v($x, '//n:prod/n:qCom'), self::v($x, '//n:prod/n:vUnCom')]);
+        self::assertSame(['UN', '12.0000', '75.00'], [self::v($x, '//n:prod/n:uTrib'), self::v($x, '//n:prod/n:qTrib'), self::v($x, '//n:prod/n:vUnTrib')]);
+        self::assertSame('900.00', self::v($x, '//n:prod/n:vProd'));
+    }
+
     public function testVendaComNotaAtivaNaoEmiteDeNovo(): void
     {
         $v = self::vendaFaturada(self::cliente(), [[self::item('10.00'), 1_000]]);

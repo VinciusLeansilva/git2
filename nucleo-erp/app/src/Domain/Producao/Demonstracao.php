@@ -42,7 +42,7 @@ final class Demonstracao
         // Pedidos entregues: OPs concluídas com o custo real gravado nos itens.
         $entregues = DB::all(
             "SELECT i.id AS item_id, i.venda_id, v.data_emissao, p.codigo FROM vendas_itens i JOIN vendas v ON v.id = i.venda_id JOIN produtos p ON p.id = i.produto_id
-             WHERE v.empresa_id = ? AND v.status = 'ENTREGUE' AND p.codigo REGEXP '^(MLD|PEC)' ORDER BY v.data_emissao, v.id LIMIT 5",
+             WHERE v.empresa_id = ? AND v.status = 'ENTREGUE' AND p.codigo REGEXP '^(MLD|PEC)' AND NOT EXISTS (SELECT 1 FROM producao_ordens po WHERE po.venda_item_id = i.id AND po.status <> 'CANCELADA') ORDER BY v.data_emissao, v.id LIMIT 5",
             [Empresa::id()]
         );
         $fatores = [90, 108, 125, 97, 115];
@@ -62,7 +62,7 @@ final class Demonstracao
         // Pedidos aprovados: OPs em andamento.
         $aprovados = DB::all(
             "SELECT i.id AS item_id, i.venda_id, v.data_emissao, p.codigo FROM vendas_itens i JOIN vendas v ON v.id = i.venda_id JOIN produtos p ON p.id = i.produto_id
-             WHERE v.empresa_id = ? AND v.status = 'APROVADO' AND p.codigo REGEXP '^(MLD|PEC)' ORDER BY v.data_emissao, v.id LIMIT 2",
+             WHERE v.empresa_id = ? AND v.status = 'APROVADO' AND p.codigo REGEXP '^(MLD|PEC)' AND NOT EXISTS (SELECT 1 FROM producao_ordens po WHERE po.venda_item_id = i.id AND po.status <> 'CANCELADA') ORDER BY v.data_emissao, v.id LIMIT 2",
             [Empresa::id()]
         );
         foreach ($aprovados as $k => $x) {

@@ -63,7 +63,7 @@ abstract class ProducaoTestCase extends ErpTestCase
         $cliente = self::parceiro();
         $prod = self::produtoMolde();
         $vid = DB::insert('vendas', [
-            'empresa_id' => self::$empresa, 'numero' => (int) DB::val('SELECT COALESCE(MAX(numero), 5000) + 1 FROM vendas'), 'tipo' => 'PEDIDO', 'status' => $status,
+            'empresa_id' => self::$empresa, 'numero' => \Erp\Platform\Numeracao::proximo('VENDA'), 'tipo' => 'PEDIDO', 'status' => $status,
             'cliente_id' => $cliente, 'deposito_id' => self::deposito(), 'data_emissao' => date('Y-m-d'), 'previsao_entrega' => date('Y-m-d', strtotime('+30 days')),
             'subtotal' => $total, 'total' => $total,
         ]);

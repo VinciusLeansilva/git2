@@ -19,7 +19,7 @@ final class ProgramacaoTest extends ProducaoTestCase
     {
         $rec = self::recurso('100.00', null, 'MAQUINA', 480);
         $id = Ordens::salvar(null, ['descricao' => 'OP sequência', 'etapas' => [
-            ['operacao' => 'A', 'recurso_id' => $rec, 'horas' => '16'], ['operacao' => 'B', 'recurso_id' => $rec, 'horas' => '8'],
+            ['operacao' => 'Etapa A', 'recurso_id' => $rec, 'horas' => '16'], ['operacao' => 'Etapa B', 'recurso_id' => $rec, 'horas' => '8'],
         ]]);
         Ordens::liberar($id);
         $e = DB::all('SELECT * FROM producao_ordens_etapas WHERE ordem_id = ? ORDER BY sequencia', [$id]);
@@ -76,9 +76,9 @@ final class ProgramacaoTest extends ProducaoTestCase
         $rec = self::recurso('100.00', null, 'MAQUINA', 480);
         $ini = date('Y-m-d', strtotime('+3 days'));
         $risco = Ordens::salvar(null, ['descricao' => 'OP risco', 'prazo_entrega' => date('Y-m-d', strtotime('+4 days')), 'etapas' => [
-            ['operacao' => 'X', 'recurso_id' => $rec, 'horas' => '8', 'inicio_prog' => $ini, 'fim_prog' => Calendario::somar($ini, 10)]]]);
+            ['operacao' => 'Etapa X', 'recurso_id' => $rec, 'horas' => '8', 'inicio_prog' => $ini, 'fim_prog' => Calendario::somar($ini, 10)]]]);
         Ordens::liberar($risco);
-        $atrasada = Ordens::salvar(null, ['descricao' => 'OP atrasada', 'prazo_entrega' => date('Y-m-d', strtotime('-2 days')), 'etapas' => [['operacao' => 'Y', 'recurso_id' => $rec, 'horas' => '1']]]);
+        $atrasada = Ordens::salvar(null, ['descricao' => 'OP atrasada', 'prazo_entrega' => date('Y-m-d', strtotime('-2 days')), 'etapas' => [['operacao' => 'Etapa Y', 'recurso_id' => $rec, 'horas' => '1']]]);
         Ordens::liberar($atrasada);
         $r = Programacao::risco();
         self::assertContains($risco, array_map('intval', array_column($r['risco'], 'id')));
