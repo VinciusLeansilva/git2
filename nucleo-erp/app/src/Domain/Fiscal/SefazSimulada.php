@@ -113,11 +113,17 @@ final class SefazSimulada implements SefazTransporte
         } elseif ((int) $v('//n:infEvento/n:tpAmb') !== $ambiente) {
             $cStat = 252;
         } else {
-            $nfe = DB::one('SELECT status FROM nfes WHERE chave = ? AND ambiente = ?', [$chave, $ambiente]);
+            $nfe = DB::one('SELECT status, protocolo, autorizada_em FROM nfes WHERE chave = ? AND ambiente = ?', [$chave, $ambiente]);
             if ($nfe === null || !in_array($nfe['status'], ['AUTORIZADA', 'CANCELADA'], true)) {
                 $cStat = 217;
             } elseif ($nfe['status'] === 'CANCELADA') {
                 $cStat = $tp === '110111' ? 573 : 580;
+            } elseif ($tp === '110111' && $v('//n:detEvento/n:nProt') !== (string) $nfe['protocolo']) {
+                $cStat = 222;
+            } elseif ($tp === '110111' && strtotime((string) $nfe['autorizada_em']) < time() - 24 * 3600) {
+                $cStat = 501;
+            } elseif ($tp === '110110' && $seq > 1 && !DB::val("SELECT 1 FROM nfes_eventos e JOIN nfes n ON n.id = e.nfe_id WHERE n.chave = ? AND e.tipo = 'CARTA_CORRECAO' AND e.cstat = 135 AND e.sequencia = ?", [$chave, $seq - 1])) {
+                $cStat = 594;
             }
         }
         $prot = $cStat === 135 ? $this->protocolo((int) substr($chave . '35', 0, 2)) : null;
@@ -136,6 +142,23 @@ final class SefazSimulada implements SefazTransporte
         $inicio = hrtime(true);
         $ass = Assinador::verificar($xmlInutAssinado, 'infInut');
         $cStat = $ass['ok'] ? 102 : (int) $ass['cstat'];
+        if ($cStat === 102) {
+            $d = new DOMDocument();
+            $d->loadXML($xmlInutAssinado, LIBXML_NONET);
+            $x = new DOMXPath($d);
+            $x->registerNamespace('n', MontadorNfe::NS);
+            $v = static fn (string $q): string => trim((string) $x->evaluate('string(//n:infInut/n:' . $q . ')'));
+            $p = [$v('CNPJ'), (int) $v('serie'), (int) $v('tpAmb'), (int) $v('nNFFin'), (int) $v('nNFIni')];
+            if ((int) $v('tpAmb') !== $ambiente) {
+                $cStat = 252;
+            } elseif (DB::val("SELECT 1 FROM nfes n JOIN empresas_unidades u ON u.id = n.empresa_id WHERE u.cnpj = ? AND n.serie = ? AND n.ambiente = ?
+                    AND n.numero <= ? AND n.numero >= ? AND n.status IN ('AUTORIZADA','CANCELADA','DENEGADA')", $p)) {
+                $cStat = 241;
+            } elseif (DB::val("SELECT 1 FROM nfes_inutilizacoes i JOIN empresas_unidades u ON u.id = i.empresa_id WHERE u.cnpj = ? AND i.serie = ? AND i.ambiente = ?
+                    AND i.numero_inicial <= ? AND i.numero_final >= ? AND i.status = 'HOMOLOGADA'", $p)) {
+                $cStat = 256;
+            }
+        }
         $cUF = (int) (Tabelas::cUF($uf) ?? 35);
         $prot = $cStat === 102 ? $this->protocolo($cUF) : null;
         $motivo = $cStat === 102 ? 'Inutilização de número homologado' : Rejeicoes::textoOficial($cStat);

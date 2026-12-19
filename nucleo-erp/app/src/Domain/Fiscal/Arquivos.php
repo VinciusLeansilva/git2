@@ -17,7 +17,7 @@ final class Arquivos
     /** Grava o XML da nota e devolve o caminho relativo (ex.: nfe/2026/12/3526...-nfe-a1b2c3.xml). */
     public static function gravarNfe(string $conteudo, string $chave, string $sufixo): string
     {
-        if (!preg_match('/^\d{44}$/', $chave) || !preg_match('/^[a-z]{2,12}$/', $sufixo)) {
+        if (!preg_match('/^\d{41,44}$/', $chave) || !preg_match('/^[a-z]{2,12}$/', $sufixo)) {
             throw new \InvalidArgumentException('Nome de arquivo fiscal inválido.');
         }
         $rel = sprintf('nfe/%s/%s/%s-%s-%s.xml', date('Y'), date('m'), $chave, $sufixo, bin2hex(random_bytes(4)));

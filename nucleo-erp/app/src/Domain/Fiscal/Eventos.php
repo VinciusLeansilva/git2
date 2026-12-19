@@ -120,9 +120,10 @@ final class Eventos
         $t = Sefaz::transporte();
         $r = self::chamar(static fn (): RespostaSefaz => $t->inutilizar($xml, $amb, (string) $emit['uf']));
         $ok = $r->cStat === 102;
-        return DB::tx(static function () use ($ok, $r, $t, $xml, $empresaId, $amb, $serie, $inicial, $final, $ano, $just, $cnpj): array {
+        $idInut = $id;
+        return DB::tx(static function () use ($ok, $r, $t, $xml, $empresaId, $amb, $serie, $inicial, $final, $ano, $just, $idInut): array {
             $arq = Arquivos::gravarNfe('<?xml version="1.0" encoding="UTF-8"?><procInutNFe xmlns="' . MontadorNfe::NS . '" versao="4.00">' . $xml
-                . preg_replace('/^\s*<\?xml[^>]*\?>/', '', (string) $r->xmlRetorno) . '</procInutNFe>', 'inut' . $cnpj . $serie . $inicial . '-' . $final, 'inut');
+                . preg_replace('/^\s*<\?xml[^>]*\?>/', '', (string) $r->xmlRetorno) . '</procInutNFe>', substr($idInut, 2), 'inut');
             $id = DB::insert('nfes_inutilizacoes', [
                 'empresa_id' => $empresaId, 'ambiente' => $amb, 'serie' => $serie, 'numero_inicial' => $inicial, 'numero_final' => $final, 'ano' => $ano,
                 'justificativa' => $just, 'status' => $ok ? 'HOMOLOGADA' : 'REJEITADA', 'cstat' => $r->cStat ?: null, 'motivo' => mb_substr($r->xMotivo, 0, 500),
@@ -167,7 +168,7 @@ final class Eventos
         return DB::tx(static function () use ($n, $tp, $seq, $tipo, $texto, $xml, $r, $t, $ok, $amb, $chave): array {
             $atual = DB::one('SELECT * FROM nfes WHERE id = ? FOR UPDATE', [(int) $n['id']]) ?? [];
             $arq = $ok ? Arquivos::gravarNfe('<?xml version="1.0" encoding="UTF-8"?><procEventoNFe xmlns="' . MontadorNfe::NS . '" versao="1.00">' . $xml
-                . (string) $r->xmlProtocolo . '</procEventoNFe>', $chave, 'ev' . $tp . '-' . $seq) : null;
+                . (string) $r->xmlProtocolo . '</procEventoNFe>', $chave, $tp === self::CANCELAMENTO ? 'cancelamento' : 'cce') : null;
             DB::insert('nfes_eventos', [
                 'empresa_id' => (int) $n['empresa_id'], 'nfe_id' => (int) $n['id'], 'tipo' => $tipo, 'ambiente' => $amb, 'sequencia' => $seq, 'texto' => mb_substr($texto, 0, 1000),
                 'protocolo' => $r->protocolo, 'cstat' => $r->cStat ?: null, 'motivo' => mb_substr($r->xMotivo, 0, 500), 'registrado_em' => $ok ? DB::now() : null,
