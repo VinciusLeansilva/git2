@@ -961,6 +961,8 @@ final class Seeds
 
             // Depreciação dos meses já encerrados
             Patrimonio::depreciarPendentes();
+            // Ordens de produção, recursos, apontamentos e requisições coerentes com os pedidos acima
+            \Erp\Domain\Producao\Demonstracao::gerar();
             Audit::record('empresas_unidades', $empresaId, 'DADOS_DEMONSTRACAO', null, ['carregados' => true, 'segmento' => 'ferramentaria'], 'Dados fictícios de demonstração (ferramentaria) carregados na instalação', $empresaId);
         });
     }
@@ -983,6 +985,8 @@ final class Seeds
             if (DB::val('SELECT 1 FROM empresas_unidades WHERE fechado_ate IS NOT NULL LIMIT 1')) {
                 throw ValidationException::one('demo', 'Já existe período fechado; os dados de demonstração não podem mais ser removidos.');
             }
+            // A produção devolve o estoque consumido e solta os vínculos antes de apagar pedidos e títulos.
+            $producao = \Erp\Domain\Producao\Demonstracao::remover();
             $sel = static function (string $sql, array $ids = [null]): array {
                 $out = [];
                 foreach (array_chunk($ids, 800) as $chunk) {
@@ -1053,7 +1057,7 @@ final class Seeds
             }
 
             $n = ['vendas' => count($vendas), 'compras' => count($compras), 'lancamentos' => count($lanc), 'produtos' => count($produtos),
-                'parceiros' => count($parceiros), 'bens' => count($bens), 'colaboradores' => count($colaboradores), 'oportunidades' => count($oport), 'transferencias' => count($transf)];
+                'parceiros' => count($parceiros), 'bens' => count($bens), 'colaboradores' => count($colaboradores), 'oportunidades' => count($oport), 'transferencias' => count($transf), 'ordens_producao' => (int) ($producao['ordens'] ?? 0)];
 
             // NF-e de homologação (sem validade fiscal) emitidas com dados de demonstração
             $nfes = array_merge($sel('SELECT id FROM nfes WHERE venda_id IN (%s)', $vendas ?: [0]), $sel('SELECT id FROM nfes WHERE destinatario_id IN (%s)', $parceiros ?: [0]));

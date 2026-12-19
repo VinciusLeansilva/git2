@@ -584,7 +584,9 @@ final class Vendas
             if (!Auth::can('vendas.todas') && !Auth::sistema() && $vendedor !== Auth::id() && ($atual === null || (int) $atual['vendedor_id'] !== $vendedor)) {
                 $vendedor = Auth::id();
             }
-            if ($vendedor !== null && $vendedor !== (int) ($atual['vendedor_id'] ?? 0) && !DB::val('SELECT 1 FROM usuarios WHERE id = ? AND ativo = 1', [$vendedor])) {
+            // Vendedores fictícios da demonstração ficam inativos (não acessam o sistema), mas assinam as vendas de exemplo.
+            if ($vendedor !== null && $vendedor !== (int) ($atual['vendedor_id'] ?? 0) && empty($d['demo'])
+                && !DB::val('SELECT 1 FROM usuarios WHERE id = ? AND ativo = 1', [$vendedor])) {
                 $erros['vendedor_id'] = 'Vendedor inválido ou inativo.';
             }
             $emissao = self::data((string) ($d['data_emissao'] ?? ($atual['data_emissao'] ?? date('Y-m-d'))), 'data_emissao');
