@@ -22,7 +22,7 @@ if ($temXml && $st !== 'REJEITADA') {
     $acoes .= '<a class="' . ($st === 'AUTORIZADA' ? 'btn-primary' : 'btn-secondary') . '" href="' . e(url('/fiscal/nfe/' . $id . '/danfe')) . '" target="_blank" rel="noopener">'
         . icon('printer', 'h-4 w-4') . (in_array($st, ['AUTORIZADA', 'CANCELADA'], true) ? 'DANFE' : 'Pré-visualizar DANFE') . '</a>';
 }
-if ($n['venda_id']) {
+if ($n['venda_id'] && $n['operacao'] === 'VENDA') {
     $acoes .= '<a class="btn-ghost" href="' . e(url('/vendas/' . (int) $n['venda_id'])) . '">' . icon('cart', 'h-4 w-4') . 'Venda #' . e((string) $n['venda_numero']) . '</a>';
 }
 $servicos = ['AUTORIZACAO' => 'Autorização', 'CONSULTA' => 'Consulta', 'CANCELAMENTO' => 'Cancelamento', 'CARTA_CORRECAO' => 'Carta de correção',
@@ -92,6 +92,18 @@ $rotulosHist = ['status' => 'Situação', 'numero' => 'Número', 'serie' => 'Sé
     </div>
   <?php endif; ?>
 </section>
+
+<?php if ($n['operacao'] !== 'VENDA'): ?>
+  <div class="mb-4 flex flex-wrap items-center gap-2 text-sm">
+    <span class="badge badge-indigo"><?= e(\Erp\Domain\Fiscal\Remessa::TIPOS[$n['operacao']]['rotulo'] ?? $n['operacao']) ?></span>
+    <?php if ($ordem): ?><span>vinculada à <a class="link" href="<?= e(url('/producao/ordens/' . (int) $ordem['id'])) ?>">OP <?= (int) $ordem['numero'] ?></a> — <?= e($ordem['descricao']) ?></span><?php endif; ?>
+    <?php if ($n['bem_codigo']): ?><span>vinculada ao bem <span class="font-mono"><?= e($n['bem_codigo']) ?></span> — <?= e($n['bem_nome']) ?></span><?php endif; ?>
+    <?php if ($n['chave_referenciada']): ?><span class="text-ink-muted">· referencia a NF-e <span class="font-mono text-xs"><?= e(\Erp\Domain\Fiscal\Chave::formatar((string) $n['chave_referenciada'])) ?></span></span><?php endif; ?>
+  </div>
+<?php endif; ?>
+<?php if ($saldo || $retornos): ?>
+  <?php $this->insert('fiscal/nfe/_retornos', ['n' => $n, 'saldo' => $saldo ?: [], 'retornos' => $retornos, 'podeEmitir' => $podeEmitir]) ?>
+<?php endif; ?>
 
 <?php if ($st === 'AUTORIZADA' && ($podeEmitir || $podeCancelar)): ?>
   <?php $this->insert('fiscal/nfe/_acoes_autorizada', ['n' => $n, 'horasCancelar' => $horasCancelar, 'podeCancelar' => $podeCancelar, 'podeEmitir' => $podeEmitir]) ?>
@@ -183,7 +195,7 @@ $rotulosHist = ['status' => 'Situação', 'numero' => 'Número', 'serie' => 'Sé
       <h2 id="t-resumo" class="card-subtitle mb-3">Resumo</h2>
       <dl class="space-y-2">
         <div class="flex justify-between gap-3"><dt class="text-ink-muted">Natureza</dt><dd class="text-right"><?= e($n['natureza_operacao']) ?></dd></div>
-        <div class="flex justify-between gap-3"><dt class="text-ink-muted">Destinatário</dt><dd class="text-right"><?= e($n['destinatario'] ?? '—') ?><div class="font-mono text-xs text-ink-muted"><?= e(doc_fmt($n['destinatario_doc'])) ?></div></dd></div>
+        <div class="flex justify-between gap-3"><dt class="text-ink-muted">Destinatário</dt><dd class="text-right"><?= $n['destinatario_id'] ? '<a class="link" data-destinatario="' . (int) $n['destinatario_id'] . '" href="' . e(url('/cadastros/parceiros/' . (int) $n['destinatario_id'])) . '">' . e($n['destinatario']) . '</a>' : '—' ?><div class="font-mono text-xs text-ink-muted"><?= e(doc_fmt($n['destinatario_doc'])) ?></div></dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-muted">Frete</dt><dd class="text-right"><?= e(Tabelas::MODALIDADE_FRETE[(int) $n['modalidade_frete']] ?? '—') ?><?= $n['transportadora'] ? '<div class="text-xs">' . e($n['transportadora']) . '</div>' : '' ?></dd></div>
         <div class="flex justify-between gap-3"><dt class="text-ink-muted">Produtos</dt><dd class="tnum"><?= e(money($n['valor_produtos'])) ?></dd></div>
         <?php if (Erp\Support\Dec::cents((string) $n['valor_desconto']) > 0): ?><div class="flex justify-between gap-3"><dt class="text-ink-muted">Desconto</dt><dd class="tnum">−<?= e(money($n['valor_desconto'])) ?></dd></div><?php endif; ?>

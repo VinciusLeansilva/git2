@@ -10,7 +10,8 @@ use Erp\Domain\Fiscal\Code128;
 use Erp\Domain\Fiscal\Tabelas;
 use Erp\Support\Dec;
 
-$this->layout('layouts/app', ['title' => $title]);
+$this->layout($layout ?? 'layouts/app', ['title' => $title]);
+$publico = ($layout ?? '') !== '';
 $m = static fn (string $v): string => $v === '' ? '0,00' : money($v, false);
 $box = static function (string $rotulo, string $valor, string $classe = '', bool $mono = false): string {
     return '<div class="min-w-0 border-b border-r border-black px-1 py-0.5 ' . $classe . '"><div class="text-[6.5px] font-semibold uppercase leading-tight">' . e($rotulo)
@@ -26,7 +27,11 @@ $tr = $d['transp'];
 $tt = $d['totais'];
 ?>
 <div class="no-print mb-4 flex flex-wrap items-center justify-between gap-2">
+  <?php if ($publico): ?>
+  <a class="btn-ghost" href="<?= e($linkXml ?? '#') ?>"><?= icon('download', 'h-4 w-4') ?>Baixar o XML</a>
+  <?php else: ?>
   <a class="btn-ghost" href="<?= e(url('/fiscal/nfe/' . (int) $n['id'])) ?>"><?= icon('arrow-left', 'h-4 w-4') ?>Voltar para a nota</a>
+  <?php endif; ?>
   <div class="flex flex-wrap items-center gap-2">
     <?php if ($d['sem_valor']): ?><span class="badge badge-yellow"><?= e($d['motivo_sem_valor']) ?></span><?php endif; ?>
     <button type="button" class="btn-primary" data-print><?= icon('printer', 'h-4 w-4') ?>Imprimir ou salvar PDF</button>

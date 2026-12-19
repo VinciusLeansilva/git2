@@ -6,6 +6,7 @@ use Erp\Core\Router;
 use Erp\Http\Fiscal\ConfiguracoesController as C;
 use Erp\Http\Fiscal\InutilizacoesController as I;
 use Erp\Http\Fiscal\NfeController as N;
+use Erp\Http\Fiscal\PublicoController as P;
 use Erp\Http\Fiscal\RemessasController as R;
 
 /** Fiscal: NF-e modelo 55 (emissão a partir da venda faturada), arquivos XML/DANFE e configurações. */
@@ -23,6 +24,10 @@ return static function (Router $r): void {
     $r->post('/fiscal/nfe/{id:\d+}/cancelar', [N::class, 'cancelar'], ['perm' => 'fiscal.cancelar']);
     $r->post('/fiscal/nfe/{id:\d+}/carta-correcao', [N::class, 'cartaCorrecao'], ['perm' => 'fiscal.emitir']);
     $r->get('/fiscal/nfe/{id:\d+}/eventos/{ev:\d+}/xml', [N::class, 'eventoXml'], ['perm' => 'fiscal.ver']);
+    $r->post('/fiscal/nfe/{id:\d+}/email', [N::class, 'email'], ['perm' => 'fiscal.emitir']);
+    // Links assinados enviados ao destinatário por e-mail (sem login; HMAC + validade).
+    $r->get('/nfe/{id:\d+}/{exp:\d+}/{sig:[a-f0-9]{64}}/xml', [P::class, 'xml'], ['public' => true]);
+    $r->get('/nfe/{id:\d+}/{exp:\d+}/{sig:[a-f0-9]{64}}/danfe', [P::class, 'danfe'], ['public' => true]);
     $r->get('/fiscal/remessas', [R::class, 'index'], ['perm' => 'fiscal.ver']);
     $r->get('/fiscal/remessas/nova', [R::class, 'nova'], ['perm' => 'fiscal.emitir']);
     $r->post('/fiscal/remessas', [R::class, 'emitir'], ['perm' => 'fiscal.emitir']);

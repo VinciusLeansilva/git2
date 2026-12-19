@@ -12,6 +12,7 @@ foreach (Emissor::ROTULOS as $k => $r) {
     $mapa[$k] = [$r, $cor[$k]];
 }
 $acoes = '<a class="btn-ghost" href="' . e(url('/fiscal/inutilizacoes')) . '">' . icon('ban', 'h-4 w-4') . 'Inutilizar numeração</a>';
+$acoes .= '<a class="btn-secondary" href="' . e(url('/fiscal/remessas')) . '">' . icon('truck', 'h-4 w-4') . 'Remessas e retornos</a>';
 $acoes .= $podeConfigurar ? '<a class="btn-secondary" href="' . e(url('/fiscal/configuracoes')) . '">' . icon('cog', 'h-4 w-4') . 'Configurações fiscais</a>' : '';
 $filtrando = $f['q'] !== '' || $f['status'] !== '' || $f['de'] !== '' || $f['ate'] !== '';
 ?>
@@ -111,7 +112,7 @@ $filtrando = $f['q'] !== '' || $f['status'] !== '' || $f['de'] !== '' || $f['ate
               </td>
               <td class="whitespace-nowrap text-sm"><?= e(dt($r['data_emissao'])) ?></td>
               <td class="max-w-[280px] text-sm"><?= e($r['destinatario'] ?? '—') ?><div class="font-mono text-xs text-ink-muted"><?= e(doc_fmt($r['destinatario_doc'])) ?></div></td>
-              <td class="whitespace-nowrap text-sm"><?= $r['venda_id'] ? '#' . e((string) $r['venda_numero']) : '—' ?></td>
+              <td class="whitespace-nowrap text-sm"><?= $r['operacao'] !== 'VENDA' ? '<span class="badge badge-indigo">' . e(str_starts_with((string) $r['operacao'], 'REMESSA') ? 'Remessa' : 'Retorno') . '</span>' : ($r['venda_id'] ? '#' . e((string) $r['venda_numero']) : '—') ?></td>
               <td><?= badge((string) $r['status'], $mapa) ?><?= $r['cstat'] && $r['status'] === 'REJEITADA' ? ' <span class="font-mono text-xs text-bad">' . (int) $r['cstat'] . '</span>' : '' ?></td>
               <td class="whitespace-nowrap text-right tnum"><?= e(money($r['valor_total'])) ?></td>
             </tr>

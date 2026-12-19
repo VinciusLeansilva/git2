@@ -181,7 +181,7 @@ final class Orcamento
         Notificacoes::paraPermissao(
             'controladoria.aprovar', 'aprovacao', 'Despesa aguardando aprovação',
             sprintf('%s pediu aprovação de "%s" (R$ %s) acima do orçamento.', Auth::nome(), $payload['descricao'], Dec::format((int) $payload['valor_total'], 2)),
-            '/controladoria/aprovacoes', 'sd-' . $id, $empresaId
+            '/controladoria/orcamento/solicitacoes/' . $id, 'sd-' . $id, $empresaId
         );
         return $id;
     }
@@ -230,7 +230,7 @@ final class Orcamento
             }
             DB::update('solicitacoes_despesa', ['status' => 'REJEITADA', 'decidido_por' => Auth::id(), 'decidido_em' => DB::now(), 'parecer' => $parecer], 'id = ?', [$id]);
             Audit::record('solicitacoes_despesa', $id, 'REJEITAR', ['status' => 'PENDENTE'], ['status' => 'REJEITADA'], $parecer, (int) $s['empresa_id']);
-            Notificacoes::enviar((int) $s['solicitante_id'], 'aprovacao', 'Despesa rejeitada', '"' . $s['descricao'] . '": ' . $parecer, '/controladoria/aprovacoes', 'sd-no-' . $id, (int) $s['empresa_id']);
+            Notificacoes::enviar((int) $s['solicitante_id'], 'aprovacao', 'Despesa rejeitada', '"' . $s['descricao'] . '": ' . $parecer, '/controladoria/orcamento/solicitacoes/' . $id, 'sd-no-' . $id, (int) $s['empresa_id']);
         });
     }
 
@@ -399,5 +399,326 @@ final class Orcamento
             'linhas' => $linhas,
             'totais' => ['previsto_mes' => $totPrev, 'realizado_mes' => $totReal, 'previsto' => array_sum($totPrev), 'realizado' => array_sum($totReal)],
         ];
+    }
+
+    /** Tipos de conta que aparecem na grade do orçamento (tudo que entra na DRE). */
+    public const TIPOS_GRADE = ['RECEITA', 'DEDUCAO', 'CUSTO_VARIAVEL', 'DESPESA_VARIAVEL', 'DESPESA_FIXA', 'DEPRECIACAO', 'RECEITA_FINANCEIRA', 'DESPESA_FINANCEIRA', 'IMPOSTO_LUCRO', 'INVESTIMENTO', 'NAO_OPERACIONAL'];
+
+    /**
+     * Semáforo do consumo do orçamento: até 90% verde, até 100% amarelo, acima de 100% vermelho.
+     * Em contas de receita a leitura é de atingimento da meta (≥ 100% verde, ≥ 90% amarelo, abaixo vermelho).
+     * @return array{nivel:string,rotulo:string,cor:string,pct:?int} pct em escala 4
+     */
+    public static function semaforo(int $previsto, int $realizado, bool $receita = false): array
+    {
+        if ($previsto <= 0) {
+            return $realizado > 0 && !$receita
+                ? ['nivel' => 'nao_orcado', 'rotulo' => 'Sem orçamento', 'cor' => 'red', 'pct' => null]
+                : ['nivel' => 'neutro', 'rotulo' => '—', 'cor' => 'gray', 'pct' => null];
+        }
+        $pct = Dec::mulDiv($realizado, 1_000_000, $previsto);
+        if ($receita) {
+            return $pct >= 1_000_000 ? ['nivel' => 'verde', 'rotulo' => 'Meta atingida', 'cor' => 'green', 'pct' => $pct]
+                : ($pct >= 900_000 ? ['nivel' => 'amarelo', 'rotulo' => 'Perto da meta', 'cor' => 'yellow', 'pct' => $pct]
+                : ['nivel' => 'vermelho', 'rotulo' => 'Abaixo da meta', 'cor' => 'red', 'pct' => $pct]);
+        }
+        return $pct <= 900_000 ? ['nivel' => 'verde', 'rotulo' => 'Dentro', 'cor' => 'green', 'pct' => $pct]
+            : ($pct <= 1_000_000 ? ['nivel' => 'amarelo', 'rotulo' => 'Atenção', 'cor' => 'yellow', 'pct' => $pct]
+            : ['nivel' => 'vermelho', 'rotulo' => 'Estourado', 'cor' => 'red', 'pct' => $pct]);
+    }
+
+    /**
+     * Orçado × realizado do mês e acumulado do ano até o mês, por conta, com semáforo.
+     * Despesas e custos: valores positivos (consumo); receitas: realizado a crédito.
+     * @param list<int>|null $ccIds
+     * @return array<string,mixed>
+     */
+    public static function acompanhamento(int $ano, int $mes, ?int $versaoId = null, ?array $ccIds = null): array
+    {
+        $or = self::orcadoRealizado($ano, $versaoId, $ccIds);
+        $linhas = [];
+        $tot = ['mes_prev' => 0, 'mes_real' => 0, 'ac_prev' => 0, 'ac_real' => 0, 'ano_prev' => 0];
+        $rec = ['mes_prev' => 0, 'mes_real' => 0, 'ac_prev' => 0, 'ac_real' => 0, 'ano_prev' => 0];
+        $estouros = 0;
+        foreach ($or['linhas'] as $l) {
+            $acP = 0;
+            $acR = 0;
+            for ($m = 1; $m <= $mes; $m++) {
+                $acP += $l['meses'][$m]['previsto'];
+                $acR += $l['meses'][$m]['realizado'];
+            }
+            $mp = $l['meses'][$mes]['previsto'];
+            $mr = $l['meses'][$mes]['realizado'];
+            $item = [
+                'id' => $l['id'], 'codigo' => $l['codigo'], 'nome' => $l['nome'], 'tipo' => $l['tipo'], 'receita' => $l['receita'],
+                'mes_prev' => $mp, 'mes_real' => $mr, 'ac_prev' => $acP, 'ac_real' => $acR, 'ano_prev' => $l['previsto'],
+                'mes_sem' => self::semaforo($mp, $mr, $l['receita']), 'ac_sem' => self::semaforo($acP, $acR, $l['receita']),
+            ];
+            if (!$l['receita'] && $item['mes_sem']['nivel'] === 'vermelho') {
+                $estouros++;
+            }
+            $alvo = &$tot;
+            if ($l['receita']) {
+                $alvo = &$rec;
+            }
+            foreach (['mes_prev', 'mes_real', 'ac_prev', 'ac_real', 'ano_prev'] as $k) {
+                $alvo[$k] += $item[$k];
+            }
+            unset($alvo);
+            if ($mp !== 0 || $mr !== 0 || $acP !== 0 || $acR !== 0 || $l['previsto'] !== 0) {
+                $linhas[] = $item;
+            }
+        }
+        return [
+            'versao' => $or['versao'], 'ano' => $ano, 'mes' => $mes, 'linhas' => $linhas, 'estouros' => $estouros,
+            'despesas' => $tot + ['mes_sem' => self::semaforo($tot['mes_prev'], $tot['mes_real']), 'ac_sem' => self::semaforo($tot['ac_prev'], $tot['ac_real'])],
+            'receitas' => $rec + ['mes_sem' => self::semaforo($rec['mes_prev'], $rec['mes_real'], true), 'ac_sem' => self::semaforo($rec['ac_prev'], $rec['ac_real'], true)],
+        ];
+    }
+
+    /**
+     * Orçado da versão vigente por conta, somado nos meses informados ('Y-m'), com o sinal da DRE
+     * (receitas positivas, custos e despesas negativos). Usado na coluna "Orçado" da DRE.
+     * @param list<string> $meses
+     * @param list<int>|null $ccIds null = todos
+     * @return array<int,int>
+     */
+    public static function previstoPorConta(array $meses, ?array $ccIds = null): array
+    {
+        $raiz = Empresa::raiz();
+        $porAno = [];
+        foreach ($meses as $ym) {
+            $porAno[(int) substr($ym, 0, 4)][] = (int) substr($ym, 5, 2);
+        }
+        $out = [];
+        foreach ($porAno as $ano => $ms) {
+            $versao = self::versaoVigente($ano, $raiz);
+            if ($versao === null) {
+                continue;
+            }
+            $params = array_merge([$versao], $ms);
+            $sql = 'SELECT o.plano_conta_id, pc.tipo, SUM(o.valor_previsto) v FROM orcamentos o JOIN plano_contas pc ON pc.id = o.plano_conta_id
+                    WHERE o.versao_id = ? AND o.mes IN (' . DB::in($ms) . ')';
+            if ($ccIds !== null) {
+                $sql .= ' AND o.centro_custo_id IN (' . DB::in($ccIds) . ')';
+                array_push($params, ...$ccIds);
+            }
+            foreach (DB::all($sql . ' GROUP BY o.plano_conta_id, pc.tipo', $params) as $r) {
+                $v = Dec::cents((string) $r['v']);
+                $id = (int) $r['plano_conta_id'];
+                $out[$id] = ($out[$id] ?? 0) + (in_array($r['tipo'], self::TIPOS_RECEITA, true) ? $v : -$v);
+            }
+        }
+        return $out;
+    }
+
+    /** Nova versão em branco (rascunho) para o ano. */
+    public static function criarVersao(int $ano, string $nome, ?string $observacoes = null): int
+    {
+        $erros = [];
+        $nome = trim($nome);
+        if ($ano < 2000 || $ano > 2100) {
+            $erros['ano'] = 'Informe um ano entre 2000 e 2100.';
+        }
+        if (mb_strlen($nome) < 3 || mb_strlen($nome) > 80) {
+            $erros['nome'] = 'Dê um nome à versão (3 a 80 caracteres), ex.: "Orçamento ' . $ano . '".';
+        }
+        $raiz = Empresa::raiz();
+        if (!$erros && DB::val('SELECT 1 FROM orcamentos_versoes WHERE empresa_id = ? AND ano = ? AND nome = ?', [$raiz, $ano, $nome])) {
+            $erros['nome'] = 'Já existe uma versão com este nome neste ano.';
+        }
+        if ($erros) {
+            throw new ValidationException($erros, 'Verifique os campos destacados.');
+        }
+        $obs = $observacoes !== null && trim($observacoes) !== '' ? mb_substr(trim($observacoes), 0, 500) : null;
+        return Repo::insert('orcamentos_versoes', ['empresa_id' => $raiz, 'ano' => $ano, 'nome' => $nome, 'observacoes' => $obs]);
+    }
+
+    /**
+     * Grade da versão para um centro de custo: contas da DRE × 12 meses (centavos).
+     * @return array{versao:array<string,mixed>,centro:array<string,mixed>,contas:list<array<string,mixed>>}
+     */
+    public static function grade(int $versaoId, int $ccId): array
+    {
+        $raiz = Empresa::raiz();
+        $v = DB::one('SELECT * FROM orcamentos_versoes WHERE id = ? AND empresa_id = ?', [$versaoId, $raiz]);
+        if (!$v) {
+            throw new HttpException(404, 'Versão de orçamento não encontrada.');
+        }
+        $cc = DB::one('SELECT id, codigo, nome FROM centros_custo WHERE id = ? AND empresa_id = ?', [$ccId, $raiz]);
+        $permitidos = Auth::centrosPermitidos();
+        if (!$cc || ($permitidos !== null && !in_array($ccId, $permitidos, true))) {
+            throw new HttpException(404, 'Centro de custo não encontrado ou fora dos centros que você gerencia.');
+        }
+        $valores = [];
+        foreach (DB::all('SELECT plano_conta_id, mes, valor_previsto FROM orcamentos WHERE versao_id = ? AND centro_custo_id = ?', [$versaoId, $ccId]) as $r) {
+            $valores[(int) $r['plano_conta_id']][(int) $r['mes']] = Dec::cents((string) $r['valor_previsto']);
+        }
+        $contas = [];
+        foreach (DB::all('SELECT id, codigo, nome, tipo, papel, ativo FROM plano_contas WHERE empresa_id = ? AND analitica = 1 AND tipo IN (' . DB::in(self::TIPOS_GRADE) . ') ORDER BY codigo',
+            array_merge([$raiz], self::TIPOS_GRADE)) as $c) {
+            $id = (int) $c['id'];
+            if (!(int) $c['ativo'] && !isset($valores[$id])) {
+                continue;
+            }
+            $meses = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $meses[$m] = $valores[$id][$m] ?? null;
+            }
+            $contas[] = ['id' => $id, 'codigo' => $c['codigo'], 'nome' => $c['nome'], 'tipo' => $c['tipo'], 'ativo' => (int) $c['ativo'], 'meses' => $meses];
+        }
+        usort($contas, static fn (array $a, array $b): int => strnatcmp((string) $a['codigo'], (string) $b['codigo']));
+        return ['versao' => $v, 'centro' => $cc, 'contas' => $contas];
+    }
+
+    /**
+     * Grava a grade de um centro (entrada do formulário em pt-BR: [plano_conta_id][mes] => "1.234,56").
+     * Valida todas as células (erros por campo "v[conta][mes]"), confere a trava otimista da versão,
+     * grava só o que mudou e audita célula a célula (antes/depois).
+     * @param array<mixed> $entrada
+     * @return int células alteradas
+     */
+    public static function salvarGrade(int $versaoId, int $ccId, array $entrada, ?int $versao = null): int
+    {
+        $g = self::grade($versaoId, $ccId);
+        $v = $g['versao'];
+        if ($v['status'] !== 'RASCUNHO') {
+            throw ValidationException::one('versao', 'Somente versões em rascunho podem ser editadas. Crie uma revisão a partir desta versão.');
+        }
+        CentrosCusto::lancavel($ccId, (int) $v['empresa_id'], 'cc');
+        $atuais = [];
+        foreach ($g['contas'] as $c) {
+            $atuais[$c['id']] = $c['meses'];
+        }
+        $erros = [];
+        $novos = [];
+        foreach ($entrada as $plano => $meses) {
+            $plano = (int) $plano;
+            if (!isset($atuais[$plano]) || !is_array($meses)) {
+                continue;
+            }
+            foreach ($meses as $mes => $txt) {
+                $mes = (int) $mes;
+                if ($mes < 1 || $mes > 12 || !is_scalar($txt)) {
+                    continue;
+                }
+                $txt = trim((string) $txt);
+                $cents = $txt === '' ? null : Dec::parse($txt, 2);
+                if ($txt !== '' && ($cents === null || $cents < 0)) {
+                    $erros["v[$plano][$mes]"] = 'Valor inválido em ' . mes_nome($mes, true) . ': use números positivos, ex.: 1.250,00.';
+                    continue;
+                }
+                if ($cents !== null && $cents > 99_999_999_999) {
+                    $erros["v[$plano][$mes]"] = 'Valor acima do limite em ' . mes_nome($mes, true) . '.';
+                    continue;
+                }
+                $antes = $atuais[$plano][$mes];
+                if ($cents === null && $antes === null) {
+                    continue;
+                }
+                $cents ??= 0;
+                if ($cents !== $antes) {
+                    $novos[$plano][$mes] = [$antes, $cents];
+                }
+            }
+        }
+        if ($erros) {
+            throw new ValidationException($erros, 'Há valores inválidos na grade. Corrija as células destacadas.');
+        }
+        return DB::tx(static function () use ($versaoId, $ccId, $versao, $novos, $v): int {
+            $atual = DB::one('SELECT versao, status FROM orcamentos_versoes WHERE id = ? FOR UPDATE', [$versaoId]);
+            if ($versao !== null && (int) $atual['versao'] !== $versao) {
+                throw new HttpException(409, 'Esta versão do orçamento foi alterada por outra pessoa enquanto você editava. Recarregue a página e refaça a alteração.');
+            }
+            if (!$novos) {
+                return 0;
+            }
+            $valores = [];
+            $antes = [];
+            $depois = [];
+            $n = 0;
+            foreach ($novos as $plano => $meses) {
+                foreach ($meses as $mes => [$a, $d]) {
+                    $valores[$plano][$ccId][$mes] = $d;
+                    $chave = $plano . '/' . $mes;
+                    $antes[$chave] = $a !== null ? Dec::money($a) : null;
+                    $depois[$chave] = Dec::money($d);
+                    $n++;
+                }
+            }
+            self::salvarValores($versaoId, $valores);
+            DB::exec('UPDATE orcamentos_versoes SET versao = versao + 1, atualizado_em = NOW(), atualizado_por = ? WHERE id = ?', [Auth::id(), $versaoId]);
+            Audit::record('orcamentos_versoes', $versaoId, 'EDITAR_GRADE', ['centro_custo_id' => $ccId] + $antes, ['centro_custo_id' => $ccId] + $depois, null, (int) $v['empresa_id']);
+            return $n;
+        });
+    }
+
+    /** @return list<array<string,mixed>> políticas de controle da matriz */
+    public static function politicas(): array
+    {
+        return DB::all(
+            "SELECT op.*, CONCAT(pc.codigo, ' ', pc.nome) AS conta, CONCAT(cc.codigo, ' ', cc.nome) AS centro FROM orcamento_politicas op
+             LEFT JOIN plano_contas pc ON pc.id = op.plano_conta_id LEFT JOIN centros_custo cc ON cc.id = op.centro_custo_id
+             WHERE op.empresa_id = ? ORDER BY op.plano_conta_id IS NULL, pc.codigo, op.centro_custo_id IS NULL, cc.codigo",
+            [Empresa::raiz()]
+        );
+    }
+
+    /**
+     * Cria ou altera uma política ALERTA/BLOQUEIO por conta e/ou centro (vazio = todas/todos).
+     * @param array<string,mixed> $in plano_conta_id, centro_custo_id, politica, tolerancia ("5" ou "2,5")
+     */
+    public static function salvarPolitica(array $in): int
+    {
+        $raiz = Empresa::raiz();
+        $erros = [];
+        $plano = (int) ($in['plano_conta_id'] ?? 0) ?: null;
+        $cc = (int) ($in['centro_custo_id'] ?? 0) ?: null;
+        $pol = (string) ($in['politica'] ?? '');
+        if (!in_array($pol, ['ALERTA', 'BLOQUEIO'], true)) {
+            $erros['politica'] = 'Escolha alertar ou bloquear.';
+        }
+        $tolTxt = trim((string) ($in['tolerancia'] ?? ''));
+        $tol = $tolTxt === '' ? 0 : Dec::parse($tolTxt, 4);
+        if ($tol === null || $tol < 0 || $tol > 1000_0000) {
+            $erros['tolerancia'] = 'Tolerância entre 0% e 1.000%.';
+        }
+        if ($plano !== null && !DB::val("SELECT 1 FROM plano_contas WHERE id = ? AND empresa_id = ? AND analitica = 1 AND tipo <> 'PATRIMONIAL'", [$plano, $raiz])) {
+            $erros['plano_conta_id'] = 'Escolha uma conta analítica de resultado.';
+        }
+        if ($cc !== null && !DB::val('SELECT 1 FROM centros_custo WHERE id = ? AND empresa_id = ?', [$cc, $raiz])) {
+            $erros['centro_custo_id'] = 'Centro de custo inválido.';
+        }
+        if ($erros) {
+            throw new ValidationException($erros, 'Verifique os campos destacados.');
+        }
+        $tolDec = Dec::fromE4((int) $tol);
+        return DB::tx(static function () use ($raiz, $plano, $cc, $pol, $tolDec): int {
+            $atual = DB::one('SELECT * FROM orcamento_politicas WHERE empresa_id = ? AND plano_conta_id <=> ? AND centro_custo_id <=> ? FOR UPDATE', [$raiz, $plano, $cc]);
+            if ($atual) {
+                DB::update('orcamento_politicas', ['politica' => $pol, 'tolerancia_percentual' => $tolDec], 'id = ?', [(int) $atual['id']]);
+                Audit::record('orcamento_politicas', (int) $atual['id'], 'EDITAR', ['politica' => $atual['politica'], 'tolerancia_percentual' => $atual['tolerancia_percentual']],
+                    ['politica' => $pol, 'tolerancia_percentual' => $tolDec], null, $raiz);
+                return (int) $atual['id'];
+            }
+            $id = DB::insert('orcamento_politicas', ['empresa_id' => $raiz, 'plano_conta_id' => $plano, 'centro_custo_id' => $cc, 'politica' => $pol,
+                'tolerancia_percentual' => $tolDec, 'criado_por' => Auth::id()]);
+            Audit::record('orcamento_politicas', $id, 'CRIAR', null, ['plano_conta_id' => $plano, 'centro_custo_id' => $cc, 'politica' => $pol, 'tolerancia_percentual' => $tolDec], null, $raiz);
+            return $id;
+        });
+    }
+
+    /** Remove uma política (volta a valer a regra mais geral), com justificativa auditada. */
+    public static function removerPolitica(int $id, string $motivo): void
+    {
+        $motivo = Repo::motivo($motivo);
+        DB::tx(static function () use ($id, $motivo): void {
+            $p = DB::one('SELECT * FROM orcamento_politicas WHERE id = ? AND empresa_id = ? FOR UPDATE', [$id, Empresa::raiz()]);
+            if (!$p) {
+                throw new HttpException(404, 'Política não encontrada.');
+            }
+            DB::exec('DELETE FROM orcamento_politicas WHERE id = ?', [$id]);
+            Audit::record('orcamento_politicas', $id, 'REMOVER', $p, null, $motivo, (int) $p['empresa_id']);
+        });
     }
 }

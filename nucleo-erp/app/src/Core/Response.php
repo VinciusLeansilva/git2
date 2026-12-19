@@ -15,7 +15,7 @@ final class Response
 
     public function __construct(public string $body = '', public int $status = 200, array $headers = [])
     {
-        $this->headers = ['Content-Type' => 'text/html; charset=UTF-8'] + $headers;
+        $this->headers = $headers + ['Content-Type' => 'text/html; charset=UTF-8'];
     }
 
     public static function html(string $html, int $status = 200): self

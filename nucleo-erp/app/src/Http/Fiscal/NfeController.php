@@ -14,9 +14,13 @@ use Erp\Domain\Fiscal\Chave;
 use Erp\Domain\Fiscal\Configuracao;
 use Erp\Domain\Fiscal\Danfe;
 use Erp\Domain\Fiscal\Emissor;
+use Erp\Domain\Fiscal\EnvioEmail;
 use Erp\Domain\Fiscal\Eventos;
 use Erp\Domain\Fiscal\Previa;
 use Erp\Domain\Fiscal\Rejeicoes;
+use Erp\Domain\Fiscal\Remessa;
+use Erp\Domain\Producao\Ordens;
+use Erp\Support\Dec;
 use Erp\Http\Lista;
 use Erp\Platform\Auth;
 use Erp\Platform\Empresa;
@@ -88,9 +92,9 @@ final class NfeController extends Controller
     public function ver(Request $req): Response
     {
         $n = DB::one('SELECT n.*, v.numero AS venda_numero, v.status AS venda_status, p.nome AS destinatario, p.documento AS destinatario_doc, p.ie AS destinatario_ie,
-                p.cidade AS destinatario_cidade, p.uf AS destinatario_uf, t.nome AS transportadora, u.nome AS criado_por_nome
+                p.cidade AS destinatario_cidade, p.uf AS destinatario_uf, COALESCE(NULLIF(p.email_nfe, \'\'), p.email) AS destinatario_email, t.nome AS transportadora, u.nome AS criado_por_nome, b.codigo AS bem_codigo, b.nome AS bem_nome
             FROM nfes n LEFT JOIN vendas v ON v.id = n.venda_id LEFT JOIN parceiros p ON p.id = n.destinatario_id LEFT JOIN parceiros t ON t.id = n.transportadora_id
-            LEFT JOIN usuarios u ON u.id = n.criado_por WHERE n.id = ? AND n.empresa_id = ?', [(int) $req->param('id'), Empresa::id()]) ?? $this->notFound();
+            LEFT JOIN usuarios u ON u.id = n.criado_por LEFT JOIN bens b ON b.id = n.bem_id WHERE n.id = ? AND n.empresa_id = ?', [(int) $req->param('id'), Empresa::id()]) ?? $this->notFound();
         $id = (int) $n['id'];
         $editavel = in_array($n['status'], ['RASCUNHO', 'REJEITADA'], true);
         return $this->view('fiscal/nfe/show', [
@@ -98,11 +102,15 @@ final class NfeController extends Controller
             'itens' => DB::all('SELECT * FROM nfes_itens WHERE nfe_id = ? ORDER BY numero_item', [$id]),
             'eventos' => DB::all('SELECT e.*, u.nome AS usuario FROM nfes_eventos e LEFT JOIN usuarios u ON u.id = e.criado_por WHERE e.nfe_id = ? ORDER BY e.id DESC', [$id]),
             'horasCancelar' => Eventos::horasParaCancelar($n),
+            'saldo' => str_starts_with((string) $n['operacao'], 'REMESSA') && $n['status'] === 'AUTORIZADA' ? Remessa::saldo($id) : [],
+            'retornos' => DB::all('SELECT r.*, i.descricao, u.nome AS usuario FROM nfes_retornos r JOIN nfes_itens i ON i.id = r.nfe_item_id
+                LEFT JOIN usuarios u ON u.id = r.criado_por WHERE r.nfe_id = ? ORDER BY r.id DESC', [$id]),
+            'ordem' => $n['ordem_id'] ? Ordens::leitura((int) $n['ordem_id']) : null,
             'podeCancelar' => Auth::can('fiscal.cancelar'),
             'transmissoes' => DB::all('SELECT t.*, u.nome AS usuario FROM nfes_transmissoes t LEFT JOIN usuarios u ON u.id = t.criado_por WHERE t.nfe_id = ? ORDER BY t.id DESC', [$id]),
             'historico' => Historico::de('nfes', $id),
             'explicacao' => $n['cstat'] && in_array($n['status'], ['REJEITADA', 'DENEGADA', 'ASSINADA', 'ENVIADA'], true) ? Rejeicoes::explicar((int) $n['cstat'], (string) $n['motivo_rejeicao']) : null,
-            'previa' => $editavel && $n['venda_id'] && Auth::can('fiscal.emitir') ? Previa::montar((int) $n['venda_id'], [], $n) : null,
+            'previa' => $editavel && Auth::can('fiscal.emitir') ? ($n['operacao'] !== 'VENDA' ? self::previaRemessa($n) : ($n['venda_id'] ? Previa::montar((int) $n['venda_id'], [], $n) : null)) : null,
             'chaveFmt' => $n['chave'] ? Chave::formatar((string) $n['chave']) : '',
             'temXml' => Arquivos::existe($n['xml_autorizado'] ?: $n['xml_arquivo']),
             'certificado' => Certificado::info(),
@@ -121,7 +129,7 @@ final class NfeController extends Controller
             return $this->redirect('/fiscal/nfe/' . (int) $n['id']);
         }
         $sufixo = $autorizado ? '-procNFe' : ($n['status'] === 'RASCUNHO' ? '-nao-assinada' : '-assinada');
-        return (new Response($conteudo, 200, ['Content-Type' => 'application/xml; charset=utf-8']))
+        return (new Response($conteudo))->header('Content-Type', 'application/xml; charset=utf-8')
             ->header('Content-Disposition', 'attachment; filename="' . $n['chave'] . $sufixo . '.xml"')
             ->header('X-Content-Type-Options', 'nosniff')->noCache();
     }
@@ -134,6 +142,14 @@ final class NfeController extends Controller
             return $this->redirect('/fiscal/nfe/' . (int) $n['id']);
         }
         return $this->view('fiscal/nfe/danfe', ['title' => 'DANFE NF-e ' . $n['numero'], 'n' => $n, 'd' => Danfe::dados($n)]);
+    }
+
+    public function email(Request $req): Response
+    {
+        $id = (int) $req->param('id');
+        $r = EnvioEmail::enviar($id, $req->str('email'));
+        $this->flash('success', 'E-mail com o XML e o DANFE colocado na fila para ' . $r['para'] . '. Os links valem por ' . EnvioEmail::VALIDADE_DIAS . ' dias.');
+        return $this->redirect('/fiscal/nfe/' . $id);
     }
 
     public function cancelar(Request $req): Response
@@ -164,7 +180,7 @@ final class NfeController extends Controller
             $this->notFound();
         }
         $nome = $n['chave'] . '-' . ($ev['tipo'] === 'CANCELAMENTO' ? 'cancelamento' : 'cce-' . $ev['sequencia']) . '.xml';
-        return (new Response($xml, 200, ['Content-Type' => 'application/xml; charset=utf-8']))
+        return (new Response($xml))->header('Content-Type', 'application/xml; charset=utf-8')
             ->header('Content-Disposition', 'attachment; filename="' . $nome . '"')->header('X-Content-Type-Options', 'nosniff')->noCache();
     }
 
@@ -187,6 +203,19 @@ final class NfeController extends Controller
         $r = Emissor::consultar((int) $req->param('id'));
         $this->flash(...self::mensagem($r));
         return $this->redirect('/fiscal/nfe/' . $r['nfe_id']);
+    }
+
+    /** Prévia de reemissão de remessa; dados que deixaram de valer viram pendência em vez de erro na tela. @param array<string,mixed> $n */
+    private static function previaRemessa(array $n): ?array
+    {
+        try {
+            return Remessa::previaDaNota($n, []);
+        } catch (\Erp\Core\ValidationException $e) {
+            return ['pendencias' => array_map(static fn (string $m): array => ['texto' => $m, 'link' => null, 'acao' => null], array_values($e->errors)),
+                'avisos' => [], 'pagamentos' => ['avisos' => []], 'opcoes' => ['natureza_operacao' => $n['natureza_operacao'], 'consumidor_final' => (int) $n['consumidor_final'],
+                'modalidade_frete' => (int) $n['modalidade_frete'], 'transportadora_id' => $n['transportadora_id'], 'volumes' => 1, 'especie' => 'VOLUME', 'peso_bruto' => 0,
+                'peso_liquido' => 0, 'informacoes_complementares' => (string) $n['informacoes_complementares']], 'totais' => ['vNF' => Dec::cents((string) $n['valor_total'])]];
+        }
     }
 
     /** @return array<string,mixed> */

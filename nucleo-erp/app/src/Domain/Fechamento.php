@@ -82,7 +82,7 @@ final class Fechamento
         }
         $n = (int) DB::val("SELECT COUNT(*) FROM solicitacoes_despesa WHERE empresa_id IN ($in) AND status = 'PENDENTE'", $grupo);
         if ($n) {
-            $out[] = ['nivel' => 'aviso', 'texto' => "$n despesa(s) aguardando aprovação de orçamento.", 'link' => '/controladoria/aprovacoes'];
+            $out[] = ['nivel' => 'aviso', 'texto' => "$n despesa(s) aguardando aprovação de orçamento.", 'link' => '/controladoria/orcamento/solicitacoes'];
         }
         $bens = (int) DB::val("SELECT COUNT(*) FROM bens b WHERE b.empresa_id IN ($in) AND b.status <> 'BAIXADO' AND b.vida_util_meses > 0
                                AND b.data_aquisicao <= ? AND b.depreciacao_acumulada < b.valor_aquisicao - b.valor_residual

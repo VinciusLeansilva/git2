@@ -8,6 +8,17 @@ $id = (int) $n['id'];
 ?>
 <div class="mb-6 grid gap-4 lg:grid-cols-2">
   <?php if ($podeEmitir): ?>
+    <form method="post" action="<?= e(url('/fiscal/nfe/' . $id . '/email')) ?>" class="card card-body flex flex-wrap items-end gap-3 lg:col-span-2" data-once>
+      <?= csrf_field() ?>
+      <div class="min-w-[16rem] flex-1">
+        <label class="label" for="email-nfe">Enviar XML e DANFE ao cliente</label>
+        <input class="<?= field_class('email') ?>" type="text" inputmode="email" id="email-nfe" name="email" maxlength="190"
+               value="<?= e((string) old('email', $n['destinatario_email'] ?? '')) ?>" placeholder="compras@cliente.com.br, fiscal@cliente.com.br" <?= field_aria('email') ?>>
+        <?= error_for('email') ?>
+        <p class="mt-1 text-xs text-ink-soft">O e-mail leva links assinados (válidos por 60 dias) para baixar o XML e abrir o DANFE<?= $n['email_enviado_em'] ? ' · último envio em ' . e(dt($n['email_enviado_em'])) . ' para ' . e((string) $n['email_enviado_para']) : '' ?>.</p>
+      </div>
+      <button class="btn-secondary"><?= icon('mail', 'h-4 w-4') ?><?= $n['email_enviado_em'] ? 'Enviar de novo' : 'Enviar por e-mail' ?></button>
+    </form>
     <details class="card group" <?= has_error('correcao') ? 'open' : '' ?>>
       <summary class="card-header cursor-pointer list-none">
         <span class="card-title flex items-center gap-2"><?= icon('edit', 'h-4 w-4') ?>Carta de correção</span>
