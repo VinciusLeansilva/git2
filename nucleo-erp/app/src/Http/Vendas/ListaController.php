@@ -199,13 +199,4 @@ final class ListaController extends Controller
         }
         return $out;
     }
-
-    /** Vendas::sobEncomenda e afins ficam no domínio; aqui só a leitura da lista. */
-    public static function situacaoTexto(array $r): string
-    {
-        if ($r['status'] === 'ORCAMENTO' && $r['validade'] !== null && (string) $r['validade'] < date('Y-m-d')) {
-            return 'vencida';
-        }
-        return '';
-    }
 }

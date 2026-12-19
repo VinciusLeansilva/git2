@@ -18,8 +18,6 @@ return static function (Router $r): void {
     $r->post('/vendas/{id:\d+}', [F::class, 'atualizar'], ['perm' => 'vendas.criar']);
     $r->post('/vendas/previa', [F::class, 'previa'], ['perm' => 'vendas.criar']);
     $r->get('/vendas/clientes/{id:\d+}/situacao', [F::class, 'situacaoCliente'], ['perm' => 'vendas.criar']);
-    // Reserva enquanto GET /api/produtos (frente cadastros) não estiver no ar; o JS só usa se a API responder 404.
-    $r->get('/vendas/produtos', [F::class, 'produtos'], ['perm' => 'vendas.criar']);
 
     $r->get('/vendas/{id:\d+}', [V::class, 'ver'], ['perm' => 'vendas.ver']);
     $r->get('/vendas/{id:\d+}/imprimir', [V::class, 'imprimir'], ['perm' => 'vendas.ver']);

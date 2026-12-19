@@ -141,7 +141,7 @@ final class Ordens
         if (!$ignorarStatus && !in_array($i['status'], ['APROVADO', 'FATURADO'], true)) {
             throw ValidationException::one('item_id', 'Só é possível abrir OP de pedido aprovado ou faturado (este pedido está ' . mb_strtolower((string) (\Erp\Support\Status::VENDA[$i['status']][0] ?? $i['status'])) . ').');
         }
-        if ($i['tipo'] === 'ORCAMENTO' || $i['produto_tipo'] !== 'PRODUTO' || (int) $i['controla_estoque'] === 1) {
+        if ($i['tipo'] === 'PDV' || $i['produto_tipo'] !== 'PRODUTO' || (int) $i['controla_estoque'] === 1) {
             throw ValidationException::one('item_id', 'Só itens sob encomenda (molde, estampo, dispositivo, peça usinada) abrem ordem de produção.');
         }
         $ativa = DB::one('SELECT numero FROM producao_ordens WHERE venda_item_id = ? AND status IN (' . DB::in(self::ATIVAS) . ') LIMIT 1', array_merge([$itemId], self::ATIVAS));

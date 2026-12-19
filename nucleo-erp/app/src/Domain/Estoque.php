@@ -31,6 +31,56 @@ final class Estoque
         'INVENTARIO' => 'Inventário', 'DEVOLUCAO_VENDA' => 'Devolução de venda', 'DEVOLUCAO_COMPRA' => 'Devolução de compra', 'ESTORNO' => 'Estorno',
     ];
 
+    /** Janela do giro (consumo médio, dias de cobertura, "sem giro"). */
+    public const GIRO_DIAS = 90;
+
+    /** Rótulo amigável da origem do movimento no kardex. */
+    public const ORIGENS = [
+        'COMPRA' => 'Compra', 'VENDA' => 'Venda', 'PRODUCAO' => 'Ordem de produção', 'CONSUMO' => 'Consumo na produção',
+        'AJUSTE' => 'Ajuste manual', 'TRANSFERENCIA' => 'Transferência', 'INVENTARIO' => 'Inventário', 'MANUAL' => 'Lançamento manual',
+    ];
+
+    /** Origens que se estornam pela tela de estoque; as demais se desfazem no documento de origem (compra, venda, OP...). */
+    public const ESTORNAVEIS = ['AJUSTE', 'TRANSFERENCIA', 'MANUAL'];
+
+    public static function origemRotulo(string $origem): string
+    {
+        return self::ORIGENS[$origem] ?? ucfirst(mb_strtolower(str_replace('_', ' ', $origem)));
+    }
+
+    /** Tela do documento que originou o movimento (null quando não há). */
+    public static function origemLink(string $origem, ?int $origemId): ?string
+    {
+        if ($origemId === null || $origemId <= 0) {
+            return null;
+        }
+        return match ($origem) {
+            'COMPRA' => '/compras/' . $origemId,
+            'VENDA' => '/vendas/' . $origemId,
+            'PRODUCAO' => '/producao/ordens/' . $origemId,
+            'INVENTARIO' => '/estoque/inventarios/' . $origemId,
+            default => null,
+        };
+    }
+
+    /**
+     * Tabela derivada (produto_id, consumo) com o consumo líquido nos últimos GIRO_DIAS dias:
+     * saídas por venda, requisição da produção (PRODUCAO) e consumo (CONSUMO), menos os estornos dessas saídas.
+     * Transferências, ajustes e inventário não contam como giro.
+     * @param list<int> $depositos
+     * @return array{0:string,1:list<mixed>} SQL e parâmetros
+     */
+    public static function sqlConsumo(array $depositos, ?string $desde = null): array
+    {
+        $desde ??= date('Y-m-d', (int) strtotime('-' . self::GIRO_DIAS . ' days'));
+        $sql = 'SELECT m.produto_id, -SUM(m.quantidade) AS consumo FROM estoque_movimentos m
+                LEFT JOIN estoque_movimentos o ON o.id = m.estorno_de_id
+                WHERE m.deposito_id IN (' . DB::in($depositos) . ")
+                  AND ((m.tipo = 'SAIDA' AND m.data >= ?) OR (m.tipo = 'ESTORNO' AND o.tipo = 'SAIDA' AND o.data >= ?))
+                GROUP BY m.produto_id";
+        return [$sql, array_merge(array_map('intval', $depositos), [$desde, $desde])];
+    }
+
     /**
      * Registra um movimento. $qtdMilli > 0 = entrada (exige $custoE4); < 0 = saída (pelo custo médio).
      * @return array{movimento_id:int,custo_unitario:int,custo_total:int,saldo:int,custo_medio:int}|null null se o produto não controla estoque

@@ -107,4 +107,79 @@ final class Programacao
             $cursor = Calendario::somar($fim, 1);
         }
     }
+
+    /**
+     * Reprograma a etapa: mantém a duração em dias de trabalho, começando na data (ou no próximo dia útil) e, se informado, em outro recurso.
+     * @return array{inicio:string,fim:string}
+     */
+    public static function mover(int $etapaId, string $inicio, ?int $recursoId = null): array
+    {
+        return DB::tx(static function () use ($etapaId, $inicio, $recursoId): array {
+            $e = DB::one('SELECT * FROM producao_ordens_etapas WHERE id = ? FOR UPDATE', [$etapaId]) ?? throw new HttpException(404, 'Etapa não encontrada.');
+            $o = Ordens::travar((int) $e['ordem_id']);
+            if (!in_array($o['status'], Ordens::ATIVAS, true) || $e['status'] === 'CONCLUIDA') {
+                throw new HttpException(409, 'Esta etapa não pode mais ser reprogramada (ordem encerrada ou etapa concluída).');
+            }
+            $t = \DateTimeImmutable::createFromFormat('Y-m-d', $inicio);
+            if ($t === false || $t->format('Y-m-d') !== $inicio) {
+                throw ValidationException::one('inicio', 'Informe uma data válida.');
+            }
+            if ($inicio < date('Y-m-d')) {
+                throw ValidationException::one('inicio', 'Não é possível programar uma etapa no passado.');
+            }
+            $rid = $recursoId ?? ($e['recurso_id'] !== null ? (int) $e['recurso_id'] : null);
+            $dias = '12345';
+            if ($rid !== null) {
+                $r = DB::one('SELECT * FROM producao_recursos WHERE id = ? AND empresa_id = ?', [$rid, Empresa::id()]);
+                if (!$r) {
+                    throw ValidationException::one('recurso_id', 'Recurso inválido.');
+                }
+                if ($rid !== (int) $e['recurso_id'] && ($m = Recursos::indisponivel($r)) !== null) {
+                    throw ValidationException::one('recurso_id', 'Recurso indisponível: ' . $m . '.');
+                }
+                $dias = (string) $r['dias_trabalho'];
+            }
+            $n = 1;
+            if ($e['inicio_prog'] !== null) {
+                $n = max(1, count(Calendario::diasUteis((string) $e['inicio_prog'], (string) $e['fim_prog'], $dias)));
+            }
+            $ini = Calendario::proximoUtil($inicio, $dias);
+            $fim = $ini;
+            for ($i = 1; $i < $n; $i++) {
+                $fim = Calendario::proximoUtil(Calendario::somar($fim, 1), $dias);
+            }
+            DB::update('producao_ordens_etapas', ['inicio_prog' => $ini, 'fim_prog' => $fim, 'recurso_id' => $rid, 'versao' => (int) $e['versao'] + 1], 'id = ?', [$etapaId]);
+            Audit::record('producao_ordens', (int) $o['id'], 'REPROGRAMAR',
+                ['etapa' => $e['operacao'], 'recurso_id' => $e['recurso_id'], 'inicio' => $e['inicio_prog'], 'fim' => $e['fim_prog']],
+                ['etapa' => $e['operacao'], 'recurso_id' => $rid, 'inicio' => $ini, 'fim' => $fim]);
+            return ['inicio' => $ini, 'fim' => $fim];
+        });
+    }
+
+    /**
+     * OPs ativas cujo término programado passa do prazo (em risco) e as já atrasadas.
+     * @return array{risco:list<array<string,mixed>>,atrasadas:list<array<string,mixed>>}
+     */
+    public static function risco(): array
+    {
+        $rows = DB::all(
+            "SELECT o.id, o.numero, o.descricao, o.prazo_entrega, o.status, p.nome AS cliente_nome,
+                    (SELECT MAX(e.fim_prog) FROM producao_ordens_etapas e WHERE e.ordem_id = o.id AND e.status <> 'CONCLUIDA') AS termino
+             FROM producao_ordens o LEFT JOIN parceiros p ON p.id = o.cliente_id
+             WHERE o.empresa_id = ? AND o.status IN (" . DB::in(Ordens::ATIVAS) . ') AND o.prazo_entrega IS NOT NULL ORDER BY o.prazo_entrega, o.numero',
+            array_merge([Empresa::id()], Ordens::ATIVAS)
+        );
+        $hoje = date('Y-m-d');
+        $out = ['risco' => [], 'atrasadas' => []];
+        foreach ($rows as $r) {
+            if ($r['prazo_entrega'] < $hoje) {
+                $r['dias'] = Calendario::diferencaDias((string) $r['prazo_entrega'], $hoje);
+                $out['atrasadas'][] = $r;
+            } elseif ($r['termino'] !== null && $r['termino'] > $r['prazo_entrega']) {
+                $r['dias'] = Calendario::diferencaDias((string) $r['prazo_entrega'], (string) $r['termino']);
+                $out['risco'][] = $r;
+            }
+        }
+        return $out;
+    }
 }

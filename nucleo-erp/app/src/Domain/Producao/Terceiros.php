@@ -61,7 +61,7 @@ final class Terceiros
                 'tipo' => 'PAGAR', 'descricao' => mb_substr('OP ' . $o['numero'] . ' · ' . $desc, 0, 255), 'plano_conta_id' => PlanoContas::papel('servicos_terceiros_producao'),
                 'valor_total' => (int) $valor, 'data_competencia' => $comp, 'data_vencimento' => $venc, 'parceiro_id' => $forn,
                 'documento' => trim((string) ($in['documento'] ?? '')) ?: 'OP ' . $o['numero'], 'origem' => 'PRODUCAO', 'origem_id' => $ordemId,
-                'rateio' => [['centro_custo_id' => $cc, 'percentual' => '100']],
+                'rateio' => [['centro_custo_id' => $cc, 'percentual' => '100']], 'demo' => (int) (bool) ($in['demo'] ?? 0),
             ], false);
             Audit::record('producao_ordens', $ordemId, 'CUSTO_TERCEIRO', null, ['titulo_id' => $id, 'valor' => Dec::money((int) $valor), 'servico' => $desc]);
             return $id;

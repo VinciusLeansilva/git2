@@ -485,6 +485,9 @@ final class Vendas
         if ($desconto <= 0 && $descPct > 0) {
             $desconto = Dec::percentOf($liquidoItens, min($descPct, 1_000_000));
         }
+        if ($desconto > $liquidoItens && $liquidoItens > 0 && !isset($erros['desconto']) && !array_filter(array_keys($erros), static fn (string $k): bool => str_starts_with($k, 'itens.'))) {
+            $erros['desconto'] = sprintf('Desconto geral (R$ %s) maior que o valor dos itens (R$ %s).', Dec::format($desconto, 2), Dec::format($liquidoItens, 2));
+        }
         $desconto = max(0, min($desconto, $liquidoItens));
         $frete = $num('frete', 2, 'Frete');
         $outras = $num('outras_despesas', 2, 'Valor de outras despesas');
@@ -530,7 +533,11 @@ final class Vendas
      * Cria ou altera um orçamento/pedido.
      * @param array<string,mixed> $d tipo (ORCAMENTO|PEDIDO), cliente_id, cliente_nome, cliente_documento, vendedor_id,
      *   deposito_id, tabela_preco_id, data_emissao, validade, previsao_entrega, desconto, desconto_percentual, frete,
-     *   outras_despesas, condicao_pagamento, observacoes, observacoes_internas, oportunidade_id, itens[], parcelas[]
+     *   outras_despesas, condicao_pagamento, observacoes, observacoes_internas, oportunidade_id, itens[], parcelas[],
+     *   referencia_cliente; exigir_cliente (bool) torna o cliente obrigatório também em pedidos — proposta sempre exige.
+     *   Item: id (para alterar no lugar), produto_id, descricao, especificacao, prazo_dias_uteis, quantidade, preco_unitario,
+     *   desconto_valor | desconto_percentual. Parcela (marco): descricao, gatilho, percentual | valor, forma_pagamento_id, vencimento.
+     *   Erros voltam todos juntos numa ValidationException com chaves por campo (itens.N.campo, parcelas.N.campo).
      */
     public static function salvar(?int $id, array $d, ?int $versao = null): int
     {
@@ -546,14 +553,15 @@ final class Vendas
                 }
             }
             $empresaId = $atual ? (int) $atual['empresa_id'] : Empresa::id();
-            $calc = self::calcular($d);
-            if (!$calc['itens']) {
-                throw ValidationException::one('itens', 'Adicione ao menos um item.');
+            // Todos os erros de uma vez (itens, desconto, cabeçalho e cronograma), cada um na chave do seu campo.
+            [$calc, $erros] = self::apurar($d);
+            $errosItens = $erros !== [];
+            if (!$calc['itens'] && !$errosItens) {
+                $erros['itens'] = 'Adicione ao menos um item.';
             }
-            self::checarDesconto($calc);
-
-            $erros = [];
+            $erros += self::errosDesconto($calc);
             $cliente = isset($d['cliente_id']) && (int) $d['cliente_id'] > 0 ? (int) $d['cliente_id'] : null;
+            $tipo = in_array($d['tipo'] ?? null, ['ORCAMENTO', 'PEDIDO', 'PDV'], true) ? (string) $d['tipo'] : 'ORCAMENTO';
             if ($cliente !== null) {
                 $c = DB::one('SELECT id, ativo, nome FROM parceiros WHERE id = ?', [$cliente]);
                 if (!$c) {
@@ -561,8 +569,9 @@ final class Vendas
                 } elseif (!(int) $c['ativo'] && (int) ($atual['cliente_id'] ?? 0) !== $cliente) {
                     $erros['cliente_id'] = 'O cliente "' . $c['nome'] . '" está inativo.';
                 }
+            } elseif ((($atual['tipo'] ?? $tipo) === 'ORCAMENTO' || !empty($d['exigir_cliente'])) && trim((string) ($d['cliente_nome'] ?? '')) === '') {
+                $erros['cliente_id'] = 'Informe o cliente: escolha um cadastrado ou digite o nome.';
             }
-            $tipo = in_array($d['tipo'] ?? null, ['ORCAMENTO', 'PEDIDO', 'PDV'], true) ? (string) $d['tipo'] : 'ORCAMENTO';
             $deposito = isset($d['deposito_id']) && (int) $d['deposito_id'] > 0 ? (int) $d['deposito_id'] : ($atual ? (int) $atual['deposito_id'] : Estoque::depositoPadrao($empresaId));
             if ((int) DB::val('SELECT empresa_id FROM depositos WHERE id = ?', [$deposito]) !== $empresaId) {
                 $erros['deposito_id'] = 'Depósito inválido para esta empresa.';
@@ -599,7 +608,8 @@ final class Vendas
             $plano = [];
             if (!empty($d['parcelas']) && is_array($d['parcelas'])) {
                 $r = self::planoPagamento($d['parcelas'], $calc['total'], $emissao, $previsao, true);
-                $erros += $r['erros'];
+                // Com item inválido o total está incompleto: a conferência da soma fica para depois da correção.
+                $erros += $errosItens ? array_diff_key($r['erros'], ['parcelas' => true]) : $r['erros'];
                 $plano = $r['linhas'];
             }
             $ref = mb_substr(trim((string) ($d['referencia_cliente'] ?? ($atual['referencia_cliente'] ?? ''))), 0, 60);
@@ -1136,12 +1146,16 @@ final class Vendas
         }
     }
 
-    /** Limite de desconto do usuário: vale para cada item e para o desconto total da venda. */
-    private static function checarDesconto(array $calc): void
+    /**
+     * Limite de desconto do usuário: vale para cada item e para o desconto total da venda.
+     * @param array<string,mixed> $calc
+     * @return array<string,string> erros por campo (itens.N.desconto, desconto)
+     */
+    private static function errosDesconto(array $calc): array
     {
         $max = Auth::descontoMaximoE4();
         if ($max === null || Auth::sistema()) {
-            return;
+            return [];
         }
         $erros = [];
         foreach ($calc['itens'] as $it) {
@@ -1158,9 +1172,7 @@ final class Vendas
                 Dec::format($calc['desconto_total_pct'], 4, 0, 2), Dec::format($max, 4, 0, 2)
             );
         }
-        if ($erros) {
-            throw self::erroValidacao($erros);
-        }
+        return $erros;
     }
 
     private static function reservar(array $v): void

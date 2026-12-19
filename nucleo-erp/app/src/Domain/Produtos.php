@@ -13,7 +13,7 @@ use Erp\Support\Dec;
 
 /**
  * Catálogo de produtos e serviços: busca do autocompletar e do leitor de código de barras
- * (contrato GET /api/produtos e /api/produtos/codigo/{codigo}) e regras do cadastro.
+ * (contrato GET /api/produtos e /api/produtos/codigo/{codigo}). O cadastro fica em Cadastros\ProdutosCadastro.
  *
  * Formato de cada item (valores inteiros escalados, nunca float):
  *   id, label, sub, right, codigo, ean, unidade, fracionavel, tipo,
@@ -97,7 +97,7 @@ final class Produtos
     /** EAN/GTIN com 8, 12, 13 ou 14 dígitos e dígito verificador correto (módulo 10, pesos 3 e 1). */
     public static function gtinValido(string $gtin): bool
     {
-        if (!preg_match('/^(\d{8}|\d{12,14})$/', $gtin)) {
+        if (!preg_match('/^(\d{8}|\d{12,14})$/', $gtin) || ltrim($gtin, '0') === '') {
             return false;
         }
         $soma = 0;
@@ -317,7 +317,7 @@ final class Produtos
     }
 
     /** Mesmo GTIN com e sem zeros à esquerda (EAN-13 lido como GTIN-14 pelo leitor, por exemplo). @return list<string> */
-    private static function variantesGtin(string $codigo): array
+    public static function variantesGtin(string $codigo): array
     {
         if (!preg_match('/^\d{8,14}$/', $codigo) || ($base = ltrim($codigo, '0')) === '') {
             return [];

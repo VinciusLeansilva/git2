@@ -95,7 +95,7 @@ final class Requisicoes
                 $tituloId = Titulos::criar([
                     'tipo' => 'PROVISAO', 'natureza' => 'D', 'descricao' => mb_substr(sprintf('Consumo na OP %d · %s %s', $o['numero'], $prod['codigo'], $prod['nome']), 0, 255),
                     'plano_conta_id' => PlanoContas::papel(self::PAPEL[$classe]), 'valor_total' => $custo, 'data_competencia' => $data, 'documento' => 'OP ' . $o['numero'],
-                    'origem' => 'PRODUCAO', 'origem_id' => $ordemId, 'rateio' => [['centro_custo_id' => $cc, 'percentual' => '100']],
+                    'origem' => 'PRODUCAO', 'origem_id' => $ordemId, 'rateio' => [['centro_custo_id' => $cc, 'percentual' => '100']], 'demo' => (int) (bool) ($in['demo'] ?? 0),
                 ], false);
             }
             $id = DB::insert('producao_requisicoes', [
