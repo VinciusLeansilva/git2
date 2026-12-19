@@ -170,12 +170,12 @@ $base = ['empresa' => $esc['empresa_id'] ?: null];
     <div class="alert alert-success mb-4" role="status"><?= icon('check-circle') ?><div>O saldo previsto fica positivo durante todo o horizonte de <?= (int) $p['dias'] ?> dias. Menor saldo: <?= e(money($p['menor']['saldo'])) ?> em <?= e(d($p['menor']['data'])) ?>.</div></div>
   <?php endif; ?>
 
-  <div class="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-    <div class="stat"><div class="stat-label">Saldo hoje</div><div class="stat-value tnum whitespace-nowrap text-xl <?= $p['saldo_atual'] < 0 ? 'text-bad' : '' ?>"><?= e(money($p['saldo_atual'])) ?></div><div class="stat-foot">contas bancárias e caixas</div></div>
-    <div class="stat"><div class="stat-label">Entradas previstas</div><div class="stat-value tnum whitespace-nowrap text-xl"><?= e(money($p['entradas'])) ?></div><div class="stat-foot">a receber + recorrências</div></div>
-    <div class="stat"><div class="stat-label">Saídas previstas</div><div class="stat-value tnum whitespace-nowrap text-xl"><?= e(money($p['saidas'])) ?></div><div class="stat-foot">a pagar + recorrências</div></div>
-    <div class="stat"><div class="stat-label">Saldo em <?= e(d($p['fim'])) ?></div><div class="stat-value tnum whitespace-nowrap text-xl <?= $p['saldo_final'] < 0 ? 'text-bad' : '' ?>"><?= e(money($p['saldo_final'])) ?></div><div class="stat-foot">fim do horizonte</div></div>
-    <div class="stat"><div class="stat-label">Vencidos em aberto</div><div class="stat-value tnum whitespace-nowrap text-xl text-base"><?= e(money($p['vencidos']['receber'])) ?> <span class="text-xs font-normal text-ink-muted">a receber</span></div>
+  <div class="mb-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
+    <div class="stat"><div class="stat-label">Saldo hoje</div><div class="stat-value tnum whitespace-nowrap text-lg sm:text-xl <?= $p['saldo_atual'] < 0 ? 'text-bad' : '' ?>"><?= e(money($p['saldo_atual'])) ?></div><div class="stat-foot">contas bancárias e caixas</div></div>
+    <div class="stat"><div class="stat-label">Entradas previstas</div><div class="stat-value tnum whitespace-nowrap text-lg sm:text-xl"><?= e(money($p['entradas'])) ?></div><div class="stat-foot">a receber + recorrências</div></div>
+    <div class="stat"><div class="stat-label">Saídas previstas</div><div class="stat-value tnum whitespace-nowrap text-lg sm:text-xl"><?= e(money($p['saidas'])) ?></div><div class="stat-foot">a pagar + recorrências</div></div>
+    <div class="stat"><div class="stat-label">Saldo em <?= e(d($p['fim'])) ?></div><div class="stat-value tnum whitespace-nowrap text-lg sm:text-xl <?= $p['saldo_final'] < 0 ? 'text-bad' : '' ?>"><?= e(money($p['saldo_final'])) ?></div><div class="stat-foot">fim do horizonte</div></div>
+    <div class="stat col-span-2 sm:col-span-1"><div class="stat-label">Vencidos em aberto</div><div class="stat-value tnum whitespace-nowrap text-lg sm:text-xl text-base"><?= e(money($p['vencidos']['receber'])) ?> <span class="text-xs font-normal text-ink-muted">a receber</span></div>
       <div class="stat-foot"><?= e(money($p['vencidos']['pagar'])) ?> a pagar · <?= $p['incluir_vencidos'] ? 'considerados hoje' : 'fora da projeção' ?></div></div>
   </div>
 

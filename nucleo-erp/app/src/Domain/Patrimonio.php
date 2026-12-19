@@ -173,26 +173,30 @@ final class Patrimonio
     /**
      * Depreciação mês a mês: meses lançados (tabela depreciacoes) e projeção dos seguintes pela mesma regra
      * de quota(), até zerar a base depreciável.
-     * @return array{linhas:list<array{ano:int,mes:int,valor:int,acumulado:int,contabil:int,lancado:bool}>,quota:int,base:int,acumulado:int,restantes:int}
+     * @return array{linhas:list<array{ano:int,mes:int,valor:int,acumulado:int,contabil:int,lancado:bool}>,quota:int,base:int,acumulado:int,restantes:int,saldo_inicial:int}
      */
     public static function cronograma(array $bem, int $maxProjecao = 600): array
     {
         $aq = Dec::cents((string) $bem['valor_aquisicao']);
         $base = $aq - Dec::cents((string) $bem['valor_residual']);
         $linhas = [];
-        $acum = 0;
-        foreach (DB::all('SELECT ano, mes, valor FROM depreciacoes WHERE bem_id = ? ORDER BY ano, mes', [(int) $bem['id']]) as $d) {
+        $rows = DB::all('SELECT ano, mes, valor FROM depreciacoes WHERE bem_id = ? ORDER BY ano, mes', [(int) $bem['id']]);
+        $acumBem = Dec::cents((string) $bem['depreciacao_acumulada']);
+        $saldoInicial = max(0, $acumBem - array_sum(array_map(static fn (array $d): int => Dec::cents((string) $d['valor']), $rows)));
+        $acum = $saldoInicial;
+        foreach ($rows as $d) {
             $v = Dec::cents((string) $d['valor']);
             $acum += $v;
             $linhas[] = ['ano' => (int) $d['ano'], 'mes' => (int) $d['mes'], 'valor' => $v, 'acumulado' => $acum, 'contabil' => $aq - $acum, 'lancado' => true];
         }
-        $acumBem = Dec::cents((string) $bem['depreciacao_acumulada']);
         $acum = max($acum, $acumBem);
         $quota = self::quota($bem);
         $restantes = 0;
         if ($bem['status'] !== 'BAIXADO' && (int) $bem['vida_util_meses'] > 0 && $bem['data_aquisicao'] !== null && $quota > 0) {
             $ult = $linhas ? end($linhas) : null;
-            $t = $ult ? strtotime(sprintf('%04d-%02d-01 +1 month', $ult['ano'], $ult['mes'])) : strtotime(substr((string) $bem['data_aquisicao'], 0, 7) . '-01');
+            // Sem meses lançados: começa na aquisição; com saldo de carga inicial (sem linhas), começa no mês corrente.
+            $t = $ult ? strtotime(sprintf('%04d-%02d-01 +1 month', $ult['ano'], $ult['mes']))
+                : ($saldoInicial > 0 ? strtotime(date('Y-m-01')) : strtotime(substr((string) $bem['data_aquisicao'], 0, 7) . '-01'));
             $sim = $bem;
             while ($restantes < $maxProjecao) {
                 $sim['depreciacao_acumulada'] = Dec::money($acum);
@@ -206,7 +210,8 @@ final class Patrimonio
                 $t = strtotime('+1 month', $t);
             }
         }
-        return ['linhas' => $linhas, 'quota' => $quota, 'base' => $base, 'acumulado' => $acumBem, 'restantes' => $restantes];
+        return ['linhas' => $linhas, 'quota' => $quota, 'base' => $base, 'acumulado' => $acumBem, 'restantes' => $restantes,
+            'saldo_inicial' => $saldoInicial];
     }
 
     /** Próximo código patrimonial livre da empresa (PAT-0001, PAT-0002...). */

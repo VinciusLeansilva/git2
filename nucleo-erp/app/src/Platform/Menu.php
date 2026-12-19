@@ -46,6 +46,7 @@ final class Menu
                 ['rotulo' => 'DRE gerencial', 'url' => '/controladoria/dre', 'icone' => 'chart', 'perm' => 'controladoria.ver'],
                 ['rotulo' => 'Fluxo de caixa', 'url' => '/controladoria/dfc', 'icone' => 'arrows', 'perm' => 'controladoria.ver'],
                 ['rotulo' => 'Orçado x realizado', 'url' => '/controladoria/orcamento', 'icone' => 'target', 'perm' => 'controladoria.ver'],
+                ['rotulo' => 'Solicitações de despesa', 'url' => '/controladoria/orcamento/solicitacoes', 'icone' => 'inbox', 'perm' => ['controladoria.aprovar', 'controladoria.orcamento']],
                 ['rotulo' => 'Indicadores', 'url' => '/controladoria/indicadores', 'icone' => 'pie', 'perm' => 'controladoria.ver'],
                 ['rotulo' => 'Plano de contas', 'url' => '/controladoria/plano-contas', 'icone' => 'list', 'perm' => ['controladoria.plano_contas', 'controladoria.ver']],
                 ['rotulo' => 'Centros de custo', 'url' => '/controladoria/centros-custo', 'icone' => 'grid', 'perm' => ['controladoria.plano_contas', 'controladoria.ver']],
