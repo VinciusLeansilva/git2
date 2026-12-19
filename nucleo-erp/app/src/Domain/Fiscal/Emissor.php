@@ -249,6 +249,9 @@ final class Emissor
                 $acao = 'REJEITAR';
             }
             DB::update('nfes', $upd, 'id = ?', [$nfeId]);
+            if ($acao === 'AUTORIZAR') {
+                Remessa::baixarPorRetorno($upd + $n);
+            }
             Audit::record('nfes', $nfeId, $acao, ['status' => $n['status']], ['status' => $upd['status'], 'cstat' => $r->cStat, 'protocolo' => $r->protocolo],
                 $acao === 'REJEITAR' || $acao === 'DENEGAR' ? mb_substr($r->cStat . ' — ' . $r->xMotivo, 0, 500) : null, (int) $n['empresa_id']);
             return self::resultado($nfeId, $r);
@@ -375,7 +378,7 @@ final class Emissor
     {
         foreach ($itens as $i => $it) {
             DB::insert('nfes_itens', [
-                'nfe_id' => $nfeId, 'numero_item' => $i + 1, 'produto_id' => $it['produto_id'], 'codigo' => mb_substr($it['cProd'], 0, 60),
+                'nfe_id' => $nfeId, 'numero_item' => $i + 1, 'produto_id' => $it['produto_id'], 'remessa_item_id' => $it['remessa_item_id'] ?? null, 'codigo' => mb_substr($it['cProd'], 0, 60),
                 'gtin' => $it['cEAN'] !== 'SEM GTIN' ? $it['cEAN'] : null, 'descricao' => mb_substr(Texto::limpar($it['xProd']), 0, 120), 'ncm' => $it['NCM'],
                 'cest' => $it['CEST'] ?: null, 'cfop' => $it['CFOP'], 'unidade' => mb_substr($it['uCom'], 0, 6), 'quantidade' => Dec::qty($it['qCom']),
                 'valor_unitario' => Dec::fromScaled($it['vUnCom'] * 100, 4), 'valor_total' => Dec::money($it['vProd']), 'valor_desconto' => Dec::money($it['vDesc']),

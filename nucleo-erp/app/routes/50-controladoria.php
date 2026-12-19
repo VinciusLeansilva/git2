@@ -30,7 +30,8 @@ return static function (Router $r): void {
     $r->post('/controladoria/orcamento/politicas/{id:\d+}/remover', [Orc::class, 'removerPolitica'], ['perm' => 'controladoria.aprovar']);
 
     $r->get('/controladoria/orcamento/solicitacoes', [Sol::class, 'index'], ['perm' => 'controladoria.aprovar']);
-    $r->get('/controladoria/orcamento/solicitacoes/{id:\d+}', [Sol::class, 'ver'], ['perm' => 'controladoria.aprovar']);
+    // Detalhe: aprovadores ou o próprio solicitante (conferido no controlador), alvo das notificações.
+    $r->get('/controladoria/orcamento/solicitacoes/{id:\d+}', [Sol::class, 'ver']);
     $r->post('/controladoria/orcamento/solicitacoes/{id:\d+}/aprovar', [Sol::class, 'aprovar'], ['perm' => 'controladoria.aprovar']);
     $r->post('/controladoria/orcamento/solicitacoes/{id:\d+}/rejeitar', [Sol::class, 'rejeitar'], ['perm' => 'controladoria.aprovar']);
     // Endereço antigo usado em notificações já enviadas.

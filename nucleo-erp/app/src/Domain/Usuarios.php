@@ -52,7 +52,7 @@ final class Usuarios
             self::gravarEmpresas($id, $empresas);
             return $id;
         });
-        $emailId = self::enviarAcesso($id, $senha, 'novo');
+        $emailId = self::enviarAcesso($id, 'novo');
         return ['id' => $id, 'senha' => $senha, 'email_id' => $emailId];
     }
 
@@ -140,7 +140,7 @@ final class Usuarios
                 [Crypto::hashPassword($senha), $id]);
             Audit::record('usuarios', $id, 'REDEFINIR_SENHA', null, ['senha_provisoria' => 'gerada', 'troca_obrigatoria' => 1], $motivo);
         });
-        return ['senha' => $senha, 'email_id' => self::enviarAcesso($id, $senha, 'redefinida')];
+        return ['senha' => $senha, 'email_id' => self::enviarAcesso($id, 'redefinida')];
     }
 
     /**
@@ -263,16 +263,19 @@ final class Usuarios
         Audit::record('usuarios', $id, $antes ? 'EDITAR_EMPRESAS' : 'VINCULAR_EMPRESAS', ['empresas' => $nomes($antes)], ['empresas' => $nomes($empresas)]);
     }
 
-    private static function enviarAcesso(int $id, string $senha, string $tipo): int
+    /** E-mail de acesso com link de "definir senha" de uso único (a senha nunca vai no e-mail). */
+    private static function enviarAcesso(int $id, string $tipo): int
     {
         $u = DB::one('SELECT id, nome, email FROM usuarios WHERE id = ?', [$id]);
         if (!$u) {
             return 0;
         }
-        $assunto = $tipo === 'novo' ? 'Seu acesso ao ' . Settings::appName() : 'Nova senha provisória — ' . Settings::appName();
+        $token = Admin\LinkSenha::gerar($id);
+        $assunto = $tipo === 'novo' ? 'Seu acesso ao ' . Settings::appName() : 'Defina uma nova senha — ' . Settings::appName();
         $html = View::render('admin/usuarios/email-acesso', [
-            'nome' => (string) $u['nome'], 'email' => (string) $u['email'], 'senha' => $senha, 'tipo' => $tipo,
-            'link' => \Erp\Core\App::url('/login'), 'app' => Settings::appName(), 'por' => Auth::nome(), 'subject' => $assunto,
+            'nome' => (string) $u['nome'], 'email' => (string) $u['email'], 'tipo' => $tipo, 'horas' => Admin\LinkSenha::VALIDADE_HORAS,
+            'link' => \Erp\Core\App::url('/definir-senha/' . $token), 'login' => \Erp\Core\App::url('/login'),
+            'app' => Settings::appName(), 'por' => Auth::nome(), 'subject' => $assunto,
         ]);
         return Mailer::queue((string) $u['email'], (string) $u['nome'], $assunto, $html, 'usuario_acesso');
     }

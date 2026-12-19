@@ -36,7 +36,7 @@ final class CertificadoAssinaturaTest extends FiscalTestCase
             Certificado::instalar(Fixtures\CertificadoTeste::pfx('certa'), 'errada');
             self::fail('Aceitou senha errada');
         } catch (ValidationException $e) {
-            self::assertStringContainsString('senha', mb_strtolower($e->getMessage()));
+            self::assertStringContainsString('senha', mb_strtolower($e->errors['senha'] ?? ''));
         }
         $this->expectException(ValidationException::class);
         Certificado::instalar(Fixtures\CertificadoTeste::pfx('x', '11444777000161'), 'x');

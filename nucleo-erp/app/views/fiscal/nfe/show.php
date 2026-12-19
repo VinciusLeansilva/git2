@@ -32,7 +32,7 @@ $rotulosHist = ['status' => 'Situação', 'numero' => 'Número', 'serie' => 'Sé
 ?>
 <?php $this->insert('components/page-header', [
     'title' => 'NF-e nº ' . number_format((int) $n['numero'], 0, ',', '.') . ' · série ' . (int) $n['serie'],
-    'desc' => implode(' · ', array_filter([$n['destinatario'], $n['data_emissao'] ? 'emitida em ' . dt($n['data_emissao']) : null, money($n['valor_total'])])),
+    'desc' => implode(' · ', array_filter([$n['destinatario'], $n['data_emissao'] ? 'emitida em ' . dt($n['data_emissao']) : null, money($n['valor_total']) . ($n['operacao'] !== 'VENDA' ? ' sem valor comercial' : '')])),
     'crumbs' => [['Notas fiscais', '/fiscal/nfe'], ['NF-e ' . $n['numero']]],
     'actions' => $acoes,
 ]) ?>
@@ -200,7 +200,12 @@ $rotulosHist = ['status' => 'Situação', 'numero' => 'Número', 'serie' => 'Sé
         <div class="flex justify-between gap-3"><dt class="text-ink-muted">Produtos</dt><dd class="tnum"><?= e(money($n['valor_produtos'])) ?></dd></div>
         <?php if (Erp\Support\Dec::cents((string) $n['valor_desconto']) > 0): ?><div class="flex justify-between gap-3"><dt class="text-ink-muted">Desconto</dt><dd class="tnum">−<?= e(money($n['valor_desconto'])) ?></dd></div><?php endif; ?>
         <?php if (Erp\Support\Dec::cents((string) $n['valor_frete']) > 0): ?><div class="flex justify-between gap-3"><dt class="text-ink-muted">Frete</dt><dd class="tnum"><?= e(money($n['valor_frete'])) ?></dd></div><?php endif; ?>
-        <div class="flex justify-between gap-3 border-t border-line pt-2 font-medium"><dt>Total da nota</dt><dd class="tnum"><?= e(money($n['valor_total'])) ?></dd></div>
+        <?php if ($n['operacao'] !== 'VENDA'): ?>
+          <div class="flex justify-between gap-3 border-t border-line pt-2 font-medium"><dt>Valor do material</dt><dd class="tnum"><?= e(money($n['valor_total'])) ?></dd></div>
+          <p class="text-xs text-ink-soft">Sem valor comercial: não é venda, não gera cobrança e não entra no faturamento.</p>
+        <?php else: ?>
+          <div class="flex justify-between gap-3 border-t border-line pt-2 font-medium"><dt>Total da nota</dt><dd class="tnum"><?= e(money($n['valor_total'])) ?></dd></div>
+        <?php endif; ?>
         <?php if (Erp\Support\Dec::cents((string) $n['valor_servicos_fora']) > 0): ?><div class="flex justify-between gap-3 text-xs"><dt class="text-ink-muted">Serviços fora (NFS-e)</dt><dd class="tnum"><?= e(money($n['valor_servicos_fora'])) ?></dd></div><?php endif; ?>
       </dl>
       <?php if ($n['informacoes_complementares']): ?>

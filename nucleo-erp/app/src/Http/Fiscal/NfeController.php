@@ -16,6 +16,7 @@ use Erp\Domain\Fiscal\Danfe;
 use Erp\Domain\Fiscal\Emissor;
 use Erp\Domain\Fiscal\EnvioEmail;
 use Erp\Domain\Fiscal\Eventos;
+use Erp\Domain\Fiscal\Painel;
 use Erp\Domain\Fiscal\Previa;
 use Erp\Domain\Fiscal\Rejeicoes;
 use Erp\Domain\Fiscal\Remessa;
@@ -56,9 +57,7 @@ final class NfeController extends Controller
         $lista = Lista::paginar($req, 'FROM nfes n LEFT JOIN parceiros p ON p.id = n.destinatario_id LEFT JOIN vendas v ON v.id = n.venda_id WHERE ' . $where, $params,
             'n.*, p.nome AS destinatario, p.documento AS destinatario_doc, v.numero AS venda_numero',
             ['numero' => 'n.numero', 'emissao' => 'n.data_emissao', 'valor' => 'n.valor_total', 'destinatario' => 'p.nome'], '-numero');
-        $resumo = DB::one("SELECT SUM(status = 'AUTORIZADA' AND data_emissao >= DATE_FORMAT(CURDATE(), '%Y-%m-01')) AS autorizadas_mes,
-                COALESCE(SUM(CASE WHEN status = 'AUTORIZADA' AND data_emissao >= DATE_FORMAT(CURDATE(), '%Y-%m-01') THEN valor_total END), 0) AS valor_mes,
-                SUM(status IN ('RASCUNHO','ASSINADA','ENVIADA','REJEITADA')) AS pendentes FROM nfes WHERE empresa_id = ?", [Empresa::id()]) ?? [];
+        $resumo = Painel::resumo();
         $semNota = self::vendasSemNota();
         return $this->view('fiscal/nfe/index', [
             'title' => 'Notas fiscais', 'aba' => $aba, 'f' => $f, 'lista' => $lista, 'resumo' => $resumo, 'semNota' => $semNota,
@@ -144,6 +143,11 @@ final class NfeController extends Controller
         return $this->view('fiscal/nfe/danfe', ['title' => 'DANFE NF-e ' . $n['numero'], 'n' => $n, 'd' => Danfe::dados($n)]);
     }
 
+    public function painel(Request $req): Response
+    {
+        return $this->view('fiscal/painel', ['title' => 'Painel fiscal'] + Painel::dados());
+    }
+
     public function email(Request $req): Response
     {
         $id = (int) $req->param('id');
@@ -165,7 +169,7 @@ final class NfeController extends Controller
     public function cartaCorrecao(Request $req): Response
     {
         $id = (int) $req->param('id');
-        $r = Eventos::cartaCorrecao($id, $req->str('correcao'));
+        $r = Eventos::cartaCorrecao($id, $req->str('correcao'), $req->str('confirmar_vedacao') === '1');
         $this->flash($r['ok'] ? 'success' : 'error', $r['ok'] ? 'Carta de correção registrada (protocolo ' . $r['protocolo'] . ').'
             : 'A SEFAZ recusou a carta de correção (' . $r['cstat'] . '): ' . $r['motivo']);
         return $this->redirect('/fiscal/nfe/' . $id . '#eventos');

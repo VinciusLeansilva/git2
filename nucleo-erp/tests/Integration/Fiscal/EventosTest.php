@@ -70,6 +70,28 @@ final class EventosTest extends FiscalTestCase
         Eventos::cartaCorrecao($id, 'curto');
     }
 
+    public function testCartaDeCorrecaoRecusaVedacoesSemConfirmacao(): void
+    {
+        self::assertSame(['valor ou preço', 'quantidade'], Eventos::vedacoesCce('Corrigir o valor do produto de 26,90 para 25,90 e a quantidade.'));
+        self::assertSame(['data de emissão ou de saída'], Eventos::vedacoesCce('A data de saída correta é 12/12.'));
+        self::assertSame(['emitente ou destinatário'], Eventos::vedacoesCce('Trocar o destinatário para a filial de Joinville, CNPJ 11.444.777/0001-61.'));
+        self::assertSame(['base de cálculo, alíquota ou imposto'], Eventos::vedacoesCce('Alíquota de ICMS informada errada no item 2.'));
+        self::assertSame([], Eventos::vedacoesCce('Onde se lê espécie VOLUME, leia-se CAIXA DE MADEIRA; peso bruto 182,500 kg.'));
+        self::assertSame([], Eventos::vedacoesCce('Endereço de entrega: Rua das Prensas, 120, galpão 3 — portaria lateral.'));
+
+        $id = $this->autorizada();
+        try {
+            Eventos::cartaCorrecao($id, 'Corrigir o valor do produto de 26,90 para 25,90 e a quantidade.');
+            self::fail('Aceitou CC-e alterando valor e quantidade');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('nota complementar', $e->errors['correcao']);
+            self::assertArrayHasKey('confirmar_vedacao', $e->errors);
+        }
+        self::assertSame(0, (int) DB::val("SELECT COUNT(*) FROM nfes_eventos WHERE nfe_id = ? AND tipo = 'CARTA_CORRECAO'", [$id]));
+        // Texto que só cita o valor, com confirmação explícita, é registrado.
+        self::assertTrue(Eventos::cartaCorrecao($id, 'Informação: o valor do frete foi pago pelo cliente na retirada, sem alteração da nota.', true)['ok']);
+    }
+
     public function testInutilizacaoDeFaixaEMarcaNotaRejeitada(): void
     {
         self::comCertificado();

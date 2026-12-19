@@ -43,7 +43,8 @@ final class UsuariosTest extends ErpTestCase
         self::assertSame([self::$empresa], Usuarios::empresasDe($r['id']));
         $mail = DB::one('SELECT * FROM email_queue WHERE id = ?', [$r['email_id']]);
         self::assertSame($u['email'], $mail['to_email']);
-        self::assertStringContainsString($r['senha'], (string) $mail['html']);
+        self::assertStringNotContainsString($r['senha'], (string) $mail['html'] . (string) $mail['text_body']);
+        self::assertMatchesRegularExpression('#/definir-senha/[a-f0-9]{64}#', (string) $mail['html']);
         $audit = (string) DB::val("SELECT dados_novos FROM audit_logs WHERE tabela = 'usuarios' AND registro_id = ? AND acao = 'CRIAR'", [(string) $r['id']]);
         self::assertStringNotContainsString($r['senha'], $audit);
         self::assertStringContainsString('"senha_hash":"***"', $audit);

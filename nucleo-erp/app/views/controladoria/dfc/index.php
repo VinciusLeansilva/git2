@@ -171,11 +171,11 @@ $base = ['empresa' => $esc['empresa_id'] ?: null];
   <?php endif; ?>
 
   <div class="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-    <div class="stat"><div class="stat-label">Saldo hoje</div><div class="stat-value tnum <?= $p['saldo_atual'] < 0 ? 'text-bad' : '' ?>"><?= e(money($p['saldo_atual'])) ?></div><div class="stat-foot">contas bancárias e caixas</div></div>
-    <div class="stat"><div class="stat-label">Entradas previstas</div><div class="stat-value tnum"><?= e(money($p['entradas'])) ?></div><div class="stat-foot">a receber + recorrências</div></div>
-    <div class="stat"><div class="stat-label">Saídas previstas</div><div class="stat-value tnum"><?= e(money($p['saidas'])) ?></div><div class="stat-foot">a pagar + recorrências</div></div>
-    <div class="stat"><div class="stat-label">Saldo em <?= e(d($p['fim'])) ?></div><div class="stat-value tnum <?= $p['saldo_final'] < 0 ? 'text-bad' : '' ?>"><?= e(money($p['saldo_final'])) ?></div><div class="stat-foot">fim do horizonte</div></div>
-    <div class="stat"><div class="stat-label">Vencidos em aberto</div><div class="stat-value tnum text-base"><?= e(money($p['vencidos']['receber'])) ?> <span class="text-xs font-normal text-ink-muted">a receber</span></div>
+    <div class="stat"><div class="stat-label">Saldo hoje</div><div class="stat-value tnum whitespace-nowrap text-xl <?= $p['saldo_atual'] < 0 ? 'text-bad' : '' ?>"><?= e(money($p['saldo_atual'])) ?></div><div class="stat-foot">contas bancárias e caixas</div></div>
+    <div class="stat"><div class="stat-label">Entradas previstas</div><div class="stat-value tnum whitespace-nowrap text-xl"><?= e(money($p['entradas'])) ?></div><div class="stat-foot">a receber + recorrências</div></div>
+    <div class="stat"><div class="stat-label">Saídas previstas</div><div class="stat-value tnum whitespace-nowrap text-xl"><?= e(money($p['saidas'])) ?></div><div class="stat-foot">a pagar + recorrências</div></div>
+    <div class="stat"><div class="stat-label">Saldo em <?= e(d($p['fim'])) ?></div><div class="stat-value tnum whitespace-nowrap text-xl <?= $p['saldo_final'] < 0 ? 'text-bad' : '' ?>"><?= e(money($p['saldo_final'])) ?></div><div class="stat-foot">fim do horizonte</div></div>
+    <div class="stat"><div class="stat-label">Vencidos em aberto</div><div class="stat-value tnum whitespace-nowrap text-xl text-base"><?= e(money($p['vencidos']['receber'])) ?> <span class="text-xs font-normal text-ink-muted">a receber</span></div>
       <div class="stat-foot"><?= e(money($p['vencidos']['pagar'])) ?> a pagar · <?= $p['incluir_vencidos'] ? 'considerados hoje' : 'fora da projeção' ?></div></div>
   </div>
 
@@ -232,7 +232,7 @@ $base = ['empresa' => $esc['empresa_id'] ?: null];
         </tfoot>
       </table>
     </div>
-    <p class="border-t border-line px-5 py-3 text-xs text-ink-muted">Valores em R$. <?= (int) $p['recorrencias'] ?> ocorrência(s) de despesas/receitas recorrentes ainda não geradas estão incluídas pelo vencimento previsto.</p>
+    <p class="border-t border-line px-5 py-3 text-xs text-ink-muted">Valores em R$. <?= (int) $p['recorrencias'] > 0 ? e(plural((int) $p['recorrencias'], 'ocorrência', 'ocorrências')) . ' de despesas/receitas recorrentes ainda não geradas entram pelo vencimento previsto.' : 'Nenhuma recorrência pendente de geração no horizonte.' ?></p>
   </div>
 <?php endif; ?>
 

@@ -61,7 +61,7 @@ final class EnvioEmail
         }
         $lista = array_values(array_filter(array_map('trim', explode(',', $email))));
         if (!$lista || count($lista) > 3 || array_filter($lista, static fn (string $e): bool => !Validator::email($e))) {
-            throw ValidationException::one('email', 'Informe até 3 e-mails válidos separados por vírgula (o cadastro do cliente não tem e-mail para NF-e).');
+            throw Campo::erro('email', 'Informe até 3 e-mails válidos separados por vírgula (o cadastro do cliente não tem e-mail para NF-e).');
         }
         $emit = Configuracao::emitente((int) $n['empresa_id']);
         $nome = (string) ($emit['razao_social'] ?: $emit['nome']);

@@ -75,7 +75,7 @@ final class UsuariosController extends Controller
     {
         $r = Usuarios::criar($req->post);
         Session::flash('senha_provisoria', ['id' => $r['id'], 'senha' => $r['senha'], 'novo' => true]);
-        $this->flash('success', 'Usuário criado. O acesso foi enviado por e-mail; a senha provisória aparece abaixo só desta vez.');
+        $this->flash('success', 'Usuário criado. O link para definir a senha foi enviado por e-mail.');
         return $this->redirect('/admin/usuarios/' . $r['id']);
     }
 
@@ -164,7 +164,7 @@ final class UsuariosController extends Controller
         $id = (int) $req->param('id');
         $r = Usuarios::redefinirSenha($id, $req->str('motivo'));
         Session::flash('senha_provisoria', ['id' => $id, 'senha' => $r['senha'], 'novo' => false]);
-        $this->flash('success', 'Nova senha provisória gerada e enviada por e-mail. As sessões abertas do usuário foram encerradas.');
+        $this->flash('success', 'Senha anterior cancelada e sessões encerradas. Um link para definir a nova senha foi enviado por e-mail.');
         return $this->redirect('/admin/usuarios/' . $id);
     }
 

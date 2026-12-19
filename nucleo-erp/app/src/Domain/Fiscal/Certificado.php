@@ -34,10 +34,10 @@ final class Certificado
     public static function ler(string $pfx, string $senha): array
     {
         if ($pfx === '' || strlen($pfx) > self::TAMANHO_MAX || $pfx[0] !== "\x30") {
-            throw ValidationException::one('certificado', 'O arquivo não parece um certificado A1 (.pfx ou .p12). Exporte-o novamente com a chave privada.');
+            throw Campo::erro('certificado', 'O arquivo não parece um certificado A1 (.pfx ou .p12). Exporte-o novamente com a chave privada.');
         }
         if ($senha === '') {
-            throw ValidationException::one('senha', 'Informe a senha do certificado.');
+            throw Campo::erro('senha', 'Informe a senha do certificado.');
         }
         $certs = [];
         while (openssl_error_string() !== false) {
@@ -46,20 +46,20 @@ final class Certificado
         if (!openssl_pkcs12_read($pfx, $certs, $senha)) {
             $erro = self::errosOpenssl();
             if (str_contains($erro, 'mac verify failure') || str_contains($erro, 'invalid password')) {
-                throw ValidationException::one('senha', 'Senha do certificado incorreta. Confira maiúsculas e minúsculas.');
+                throw Campo::erro('senha', 'Senha do certificado incorreta. Confira maiúsculas e minúsculas.');
             }
             $convertido = self::converterLegado($pfx, $senha);
             if ($convertido === null) {
-                throw ValidationException::one('certificado', 'Não foi possível abrir o certificado: confira a senha ou exporte o arquivo novamente (com a chave privada).');
+                throw Campo::erro('certificado', 'Não foi possível abrir o certificado: confira a senha ou exporte o arquivo novamente (com a chave privada).');
             }
             [$pfx, $certs] = $convertido;
         }
         if (empty($certs['cert']) || empty($certs['pkey'])) {
-            throw ValidationException::one('certificado', 'O arquivo não traz a chave privada. Exporte o certificado A1 marcando "exportar a chave privada".');
+            throw Campo::erro('certificado', 'O arquivo não traz a chave privada. Exporte o certificado A1 marcando "exportar a chave privada".');
         }
         $x = openssl_x509_parse((string) $certs['cert']);
         if (!is_array($x)) {
-            throw ValidationException::one('certificado', 'Certificado ilegível.');
+            throw Campo::erro('certificado', 'Certificado ilegível.');
         }
         $cn = (string) (is_array($x['subject']['CN'] ?? null) ? end($x['subject']['CN']) : ($x['subject']['CN'] ?? ''));
         $san = (string) ($x['extensions']['subjectAltName'] ?? '');
@@ -92,18 +92,18 @@ final class Certificado
     {
         $erro = (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE);
         if ($erro === UPLOAD_ERR_NO_FILE) {
-            throw ValidationException::one('certificado', 'Escolha o arquivo do certificado (.pfx ou .p12).');
+            throw Campo::erro('certificado', 'Escolha o arquivo do certificado (.pfx ou .p12).');
         }
         if ($erro === UPLOAD_ERR_INI_SIZE || $erro === UPLOAD_ERR_FORM_SIZE || (int) ($upload['size'] ?? 0) > self::TAMANHO_MAX) {
-            throw ValidationException::one('certificado', 'Arquivo grande demais para um certificado A1 (máximo 64 KB).');
+            throw Campo::erro('certificado', 'Arquivo grande demais para um certificado A1 (máximo 64 KB).');
         }
         $tmp = (string) ($upload['tmp_name'] ?? '');
         if ($erro !== UPLOAD_ERR_OK || $tmp === '' || !is_uploaded_file($tmp)) {
-            throw ValidationException::one('certificado', 'O envio do arquivo falhou. Tente novamente.');
+            throw Campo::erro('certificado', 'O envio do arquivo falhou. Tente novamente.');
         }
         $nome = (string) ($upload['name'] ?? '');
         if (!preg_match('/\.(pfx|p12)$/i', $nome)) {
-            throw ValidationException::one('certificado', 'Envie o arquivo .pfx ou .p12 do certificado A1.');
+            throw Campo::erro('certificado', 'Envie o arquivo .pfx ou .p12 do certificado A1.');
         }
         return self::instalar((string) file_get_contents($tmp), $senha);
     }
@@ -114,18 +114,18 @@ final class Certificado
         self::exigirPermissao();
         $info = self::ler($pfx, $senha);
         if (strtotime($info['valido_ate']) < time()) {
-            throw ValidationException::one('certificado', 'Este certificado venceu em ' . date('d/m/Y', (int) strtotime($info['valido_ate'])) . '. Envie o certificado renovado.');
+            throw Campo::erro('certificado', 'Este certificado venceu em ' . date('d/m/Y', (int) strtotime($info['valido_ate'])) . '. Envie o certificado renovado.');
         }
         if (strtotime($info['valido_de']) > time() + 86400) {
-            throw ValidationException::one('certificado', 'Este certificado só passa a valer em ' . date('d/m/Y', (int) strtotime($info['valido_de'])) . '.');
+            throw Campo::erro('certificado', 'Este certificado só passa a valer em ' . date('d/m/Y', (int) strtotime($info['valido_de'])) . '.');
         }
         if ($info['cnpj'] === null) {
-            throw ValidationException::one('certificado', 'O certificado não traz CNPJ. Para emitir NF-e use um e-CNPJ A1 da empresa.');
+            throw Campo::erro('certificado', 'O certificado não traz CNPJ. Para emitir NF-e use um e-CNPJ A1 da empresa.');
         }
         $emitente = Configuracao::emitente();
         $cnpjEmit = (string) ($emitente['cnpj'] ?? '');
         if ($cnpjEmit !== '' && substr($cnpjEmit, 0, 8) !== substr($info['cnpj'], 0, 8)) {
-            throw ValidationException::one('certificado', sprintf(
+            throw Campo::erro('certificado', sprintf(
                 'O certificado é do CNPJ %s, de outra empresa (o emitente é %s). A SEFAZ recusaria as notas (rejeição 213).',
                 doc_fmt($info['cnpj']), doc_fmt($cnpjEmit)
             ));

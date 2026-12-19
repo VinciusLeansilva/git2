@@ -324,9 +324,8 @@ final class Dfc
         $fim = date('Y-m-d', (int) strtotime($hoje . " +$dias days"));
         $saldoAtual = 0;
         foreach (Titulos::contasComSaldo($empresas) as $c) {
-            $saldoAtual += Titulos::saldoConta((int) $c['id'], $hoje) ;
+            $saldoAtual += Titulos::saldoConta((int) $c['id'], $hoje);
         }
-        // Saldo no início de hoje: baixas de hoje já entram no saldo.
         $diario = [];
         $add = static function (string $d, string $grupo, int $v) use (&$diario): void {
             $diario[$d] ??= ['entradas' => 0, 'saidas' => 0, 'grupos' => []];

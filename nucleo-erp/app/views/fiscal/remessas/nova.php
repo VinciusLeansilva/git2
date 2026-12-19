@@ -9,7 +9,7 @@ use Erp\Domain\Fiscal\Tabelas;
 $this->layout('layouts/app', ['title' => $title]);
 $tipoSel = (string) old('tipo', $tipo);
 $itensOld = old('itens', null);
-$linhas = is_array($itensOld) ? array_values($itensOld) : ($item ? [$item] : []);
+$linhas = is_array($itensOld) ? array_values($itensOld) : ($linhasRemessa ?: ($item ? [$item] : []));
 $linhas = array_pad($linhas, 4, []);
 ?>
 <?php $this->insert('components/page-header', [
@@ -18,6 +18,10 @@ $linhas = array_pad($linhas, 4, []);
     'crumbs' => [['Notas fiscais', '/fiscal/nfe'], ['Remessas e retornos', '/fiscal/remessas'], ['Nova']],
 ]) ?>
 
+<?php if ($remessa): ?>
+  <div class="alert alert-info mb-6" role="status">Retorno do material da sua remessa nº <?= (int) $remessa['numero'] ?> (<?= e($remessa['destinatario_nome']) ?>): como o fornecedor não emitiu nota de volta,
+    esta será uma <strong>NF-e de entrada</strong> que baixa o saldo a retornar quando for autorizada. As quantidades abaixo são o saldo atual; reduza se voltou só uma parte.</div>
+<?php endif; ?>
 <form method="post" action="<?= e(url('/fiscal/remessas')) ?>" class="space-y-6" data-once>
   <?= csrf_field() ?>
   <section class="card card-body" aria-labelledby="t-tipo">
@@ -42,8 +46,8 @@ $linhas = array_pad($linhas, 4, []);
       <div class="md:col-span-2">
         <label class="label" for="destinatario-busca">Destinatário</label>
         <input class="<?= field_class('destinatario_id') ?>" id="destinatario-busca" name="destinatario_nome" placeholder="Fornecedor do tratamento térmico, oficina ou cliente — nome ou CNPJ"
-               data-autocomplete="/api/parceiros" data-target="#destinatario_id" data-min-chars="2" autocomplete="off" value="<?= e((string) old('destinatario_nome', $ordem['cliente_nome'] ?? '')) ?>" <?= field_aria('destinatario_id') ?>>
-        <input type="hidden" id="destinatario_id" name="destinatario_id" value="<?= e((string) old('destinatario_id', '')) ?>">
+               data-autocomplete="/api/parceiros" data-target="#destinatario_id" data-min-chars="2" autocomplete="off" value="<?= e((string) old('destinatario_nome', $remessa['destinatario_nome'] ?? ($ordem['cliente_nome'] ?? ''))) ?>" <?= field_aria('destinatario_id') ?>>
+        <input type="hidden" id="destinatario_id" name="destinatario_id" value="<?= e((string) old('destinatario_id', $remessa['destinatario_id'] ?? '')) ?>">
         <?= error_for('destinatario_id') ?>
       </div>
       <div data-show-if="tipo=REMESSA_INDUSTRIALIZACAO|RETORNO_INDUSTRIALIZACAO|RETORNO_CONSERTO|REMESSA_CONSERTO">
@@ -52,6 +56,10 @@ $linhas = array_pad($linhas, 4, []);
           <?= options(array_column(array_map(static fn ($o) => ['id' => $o['id'], 'r' => 'OP ' . $o['numero'] . ' — ' . $o['descricao']], $ordens), 'r', 'id'), (int) old('ordem_id', $ordem['id'] ?? 0), $ordens ? 'Sem OP' : 'Nenhuma OP aberta') ?>
         </select>
         <?= error_for('ordem_id') ?>
+        <?php if (!$ordens): ?>
+          <p class="help">Não há ordem de produção aberta (planejada, liberada, em produção, pausada ou em try-out) nesta empresa.
+            <a class="link" href="<?= e(url('/producao/ordens')) ?>">Abra uma OP em Produção</a> e volte aqui, ou vincule a remessa a um bem do patrimônio.</p>
+        <?php endif; ?>
       </div>
       <div data-show-if="tipo=REMESSA_CONSERTO">
         <label class="label" for="bem_id">Bem do patrimônio</label>
@@ -68,10 +76,12 @@ $linhas = array_pad($linhas, 4, []);
         <p class="help">A suspensão do ICMS costuma valer 180 dias. O sistema avisa quando o prazo passar.</p>
       </div>
       <div class="md:col-span-2" data-show-if="tipo=RETORNO_INDUSTRIALIZACAO|RETORNO_CONSERTO">
-        <label class="label" for="chave_referenciada">Chave da NF-e com que o cliente enviou o material</label>
+        <label class="label" for="chave_referenciada">Chave da NF-e com que o material foi enviado</label>
         <input class="<?= field_class('chave_referenciada') ?> font-mono" id="chave_referenciada" name="chave_referenciada" inputmode="numeric" maxlength="54"
-               value="<?= e((string) old('chave_referenciada', '')) ?>" placeholder="44 dígitos" <?= field_aria('chave_referenciada') ?>>
+               value="<?= e((string) old('chave_referenciada', $remessa['chave'] ?? '')) ?>" placeholder="44 dígitos" <?= field_aria('chave_referenciada') ?>>
         <?= error_for('chave_referenciada') ?>
+        <p class="help">Nota do cliente (molde ou material dele): saída <?= e('5902/5916') ?>. Chave de uma remessa <strong>sua</strong> que voltou sem nota do fornecedor: vira NF-e de
+          entrada 1902/1916 (2902/2916 de outro estado), limitada ao saldo a retornar e com o valor unitário da remessa; deixe os itens em branco para devolver todo o saldo.</p>
       </div>
     </div>
   </section>
@@ -88,6 +98,7 @@ $linhas = array_pad($linhas, 4, []);
           <tr class="align-top">
             <td class="min-w-[240px]">
               <input type="hidden" name="itens[<?= $i ?>][produto_id]" value="<?= e($f('produto_id')) ?>">
+              <input type="hidden" name="itens[<?= $i ?>][remessa_item_id]" value="<?= e($f('remessa_item_id')) ?>">
               <input class="<?= field_class("itens.$i.descricao", 'input input-sm') ?>" name="itens[<?= $i ?>][descricao]" maxlength="120" value="<?= e($f('descricao')) ?>" aria-label="Descrição do item <?= $i + 1 ?>" placeholder="<?= $i === 0 ? 'Placa porta-cavidade P20 para têmpera' : '' ?>">
               <?= error_for("itens.$i.descricao") ?>
             </td>

@@ -220,7 +220,7 @@ final class Crm
             $pendentes = (int) DB::val('SELECT COUNT(*) FROM atividades WHERE oportunidade_id = ? AND concluida_em IS NULL AND tipo <> \'NOTA\'', [$id]);
             $novaAtividade = null;
             if ($proxima !== null && array_filter($proxima, static fn ($v) => trim((string) $v) !== '')) {
-                $novaAtividade = self::normalizarAtividade($proxima, '', true);
+                $novaAtividade = self::normalizarAtividade($proxima, 'proxima_', true);
             } elseif ($trocou && $pendentes === 0) {
                 throw new ValidationException(['proxima' => 'Defina a próxima atividade para não esquecer este negócio.'],
                     'Defina a próxima atividade antes de mover para "' . $etapa['nome'] . '".');

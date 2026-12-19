@@ -9,6 +9,7 @@ use Erp\Core\Request;
 use Erp\Core\Response;
 use Erp\Core\ValidationException;
 use Erp\Domain\Fiscal\Certificado;
+use Erp\Domain\Fiscal\Campo;
 use Erp\Domain\Fiscal\Configuracao;
 use Erp\Domain\Fiscal\Rejeicoes;
 use Erp\Platform\Historico;
@@ -57,7 +58,7 @@ final class ConfiguracoesController extends Controller
     {
         $arq = $req->files['certificado'] ?? null;
         if (!is_array($arq) || ($arq['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
-            throw ValidationException::one('certificado', 'Escolha o arquivo do certificado A1 (.pfx ou .p12).');
+            throw Campo::erro('certificado', 'Escolha o arquivo do certificado A1 (.pfx ou .p12).');
         }
         $info = Certificado::instalarUpload($arq, $req->str('senha'));
         $this->flash('success', 'Certificado de ' . $info['titular'] . ' instalado. Válido até ' . date('d/m/Y', (int) strtotime($info['valido_ate'])) . '.');

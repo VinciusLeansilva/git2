@@ -11,7 +11,7 @@ $height = 220;
 $W = 720;
 $padL = 64;
 $padR = 8;
-$padT = 22;
+$padT = 30;
 $padB = 26;
 $plotW = $W - $padL - $padR;
 $plotH = $height - $padT - $padB;
@@ -52,10 +52,16 @@ $short = static function (int $v): string {
           <rect x="<?= round($x, 1) ?>" y="<?= round($top, 1) ?>" width="<?= round($barW, 1) ?>" height="<?= round($h, 1) ?>" rx="<?= round($r, 1) ?>"
             class="<?= $v < 0 ? 'fill-bad' : 'chart-bar' ?>" tabindex="0" data-tip="<?= e($p['tip']) ?>" aria-label="<?= e($p['tip']) ?>"/>
         <?php endif; ?>
-        <?php if ($i === $minIdx && $n > 1): ?>
-          <text x="<?= round($x + $barW / 2, 1) ?>" y="<?= round($v < 0 ? $top + $h + 13 : $top - 6, 1) ?>" text-anchor="middle" class="fill-ink text-[11px] font-semibold"><?= e('menor: ' . $short($v)) ?></text>
+        <?php if ($i === $minIdx && $n > 1):
+            // Rótulo do menor saldo acima da área do gráfico, com linha-guia até a barra (não colide com as vizinhas).
+            $cx = $x + $barW / 2;
+            $anchor = $cx < $padL + 60 ? 'start' : ($cx > $W - $padR - 60 ? 'end' : 'middle');
+            $barTop = $v < 0 ? $zeroY : $top;
+        ?>
+          <line x1="<?= round($cx, 1) ?>" x2="<?= round($cx, 1) ?>" y1="<?= $padT - 4 ?>" y2="<?= round(max($padT - 4, $barTop - 2), 1) ?>" stroke="rgb(var(--ink-muted))" stroke-width="1" stroke-dasharray="2 2"/>
+          <text x="<?= round($cx, 1) ?>" y="<?= $padT - 8 ?>" text-anchor="<?= $anchor ?>" class="fill-ink text-[11px] font-semibold"><?= e('menor: ' . $short($v)) ?></text>
         <?php endif; ?>
-        <?php if ($i % $labelEvery === 0 || $i === $n - 1): ?>
+        <?php if (($n - 1 - $i) % $labelEvery === 0): ?>
           <text x="<?= round($padL + $step * $i + $step / 2, 1) ?>" y="<?= $height - 8 ?>" text-anchor="middle" class="chart-axis"><?= e($p['label']) ?></text>
         <?php endif; ?>
       </g>

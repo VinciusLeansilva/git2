@@ -11,7 +11,8 @@ $mapa = [];
 foreach (Emissor::ROTULOS as $k => $r) {
     $mapa[$k] = [$r, $cor[$k]];
 }
-$acoes = '<a class="btn-ghost" href="' . e(url('/fiscal/inutilizacoes')) . '">' . icon('ban', 'h-4 w-4') . 'Inutilizar numeração</a>';
+$acoes = '<a class="btn-ghost" href="' . e(url('/fiscal/painel')) . '">' . icon('chart', 'h-4 w-4') . 'Painel fiscal</a>';
+$acoes .= '<a class="btn-ghost" href="' . e(url('/fiscal/inutilizacoes')) . '">' . icon('ban', 'h-4 w-4') . 'Inutilizar numeração</a>';
 $acoes .= '<a class="btn-secondary" href="' . e(url('/fiscal/remessas')) . '">' . icon('truck', 'h-4 w-4') . 'Remessas e retornos</a>';
 $acoes .= $podeConfigurar ? '<a class="btn-secondary" href="' . e(url('/fiscal/configuracoes')) . '">' . icon('cog', 'h-4 w-4') . 'Configurações fiscais</a>' : '';
 $filtrando = $f['q'] !== '' || $f['status'] !== '' || $f['de'] !== '' || $f['ate'] !== '';
@@ -36,7 +37,7 @@ $filtrando = $f['q'] !== '' || $f['status'] !== '' || $f['de'] !== '' || $f['ate
 <?php endif; ?>
 
 <div class="mb-6 grid gap-4 sm:grid-cols-3">
-  <div class="stat"><div class="stat-label">Autorizadas no mês</div><div class="stat-value tnum"><?= (int) ($resumo['autorizadas_mes'] ?? 0) ?></div><div class="stat-foot tnum"><?= e(money($resumo['valor_mes'] ?? 0)) ?></div></div>
+  <div class="stat"><div class="stat-label">Notas de venda no mês</div><div class="stat-value tnum"><?= (int) ($resumo['autorizadas_mes'] ?? 0) ?></div><div class="stat-foot tnum"><?= e(money($resumo['valor_mes'] ?? 0)) ?> faturados<?php if ((int) ($resumo['remessas_mes'] ?? 0)): ?> · <a class="link" href="<?= e(url('/fiscal/remessas')) ?>"><?= e(plural((int) $resumo['remessas_mes'], 'remessa/retorno', 'remessas/retornos')) ?></a> fora do faturamento<?php endif; ?></div></div>
   <a class="stat hover:border-brand-500" href="<?= e(url('/fiscal/nfe?aba=notas&status=REJEITADA')) ?>"><div class="stat-label">Pedem atenção</div><div class="stat-value tnum <?= (int) ($resumo['pendentes'] ?? 0) ? 'text-warn' : '' ?>"><?= (int) ($resumo['pendentes'] ?? 0) ?></div><div class="stat-foot">prontas, rejeitadas ou sem resposta</div></a>
   <a class="stat hover:border-brand-500" href="<?= e(url('/fiscal/nfe?aba=pendentes')) ?>"><div class="stat-label">Vendas faturadas sem nota</div><div class="stat-value tnum <?= $semNota ? 'text-warn' : '' ?>"><?= count($semNota) ?></div><div class="stat-foot">com mercadorias a faturar</div></a>
 </div>
@@ -112,9 +113,13 @@ $filtrando = $f['q'] !== '' || $f['status'] !== '' || $f['de'] !== '' || $f['ate
               </td>
               <td class="whitespace-nowrap text-sm"><?= e(dt($r['data_emissao'])) ?></td>
               <td class="max-w-[280px] text-sm"><?= e($r['destinatario'] ?? '—') ?><div class="font-mono text-xs text-ink-muted"><?= e(doc_fmt($r['destinatario_doc'])) ?></div></td>
-              <td class="whitespace-nowrap text-sm"><?= $r['operacao'] !== 'VENDA' ? '<span class="badge badge-indigo">' . e(str_starts_with((string) $r['operacao'], 'REMESSA') ? 'Remessa' : 'Retorno') . '</span>' : ($r['venda_id'] ? '#' . e((string) $r['venda_numero']) : '—') ?></td>
+              <td class="whitespace-nowrap text-sm"><?= $r['operacao'] !== 'VENDA' ? '<span class="badge badge-indigo" title="Sem valor comercial: não é venda e não entra no faturamento">' . e(str_starts_with((string) $r['operacao'], 'REMESSA') ? 'Remessa' : 'Retorno') . ' — não é venda</span>' : ($r['venda_id'] ? '#' . e((string) $r['venda_numero']) : '—') ?></td>
               <td><?= badge((string) $r['status'], $mapa) ?><?= $r['cstat'] && $r['status'] === 'REJEITADA' ? ' <span class="font-mono text-xs text-bad">' . (int) $r['cstat'] . '</span>' : '' ?></td>
-              <td class="whitespace-nowrap text-right tnum"><?= e(money($r['valor_total'])) ?></td>
+              <?php if ($r['operacao'] !== 'VENDA'): ?>
+                <td class="whitespace-nowrap text-right tnum text-ink-muted" title="Valor do material, sem valor comercial"><?= e(money($r['valor_total'])) ?><div class="text-xs">sem valor comercial</div></td>
+              <?php else: ?>
+                <td class="whitespace-nowrap text-right tnum"><?= e(money($r['valor_total'])) ?></td>
+              <?php endif; ?>
             </tr>
           <?php endforeach; ?>
           </tbody>

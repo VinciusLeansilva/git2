@@ -43,7 +43,7 @@ foreach (Perms::CATALOGO as $grupo => $lista) {
       <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700"><?= icon('key') ?></div>
       <div class="min-w-0 flex-1">
         <p class="font-semibold"><?= $senhaProvisoria['novo'] ? 'Acesso criado' : 'Nova senha provisória' ?> — anote ou copie agora</p>
-        <p class="text-sm text-ink-muted">Ela foi enviada para <?= e($u['email']) ?>. Por segurança, não aparece de novo depois que você sair desta tela. No primeiro acesso a pessoa cria a própria senha.</p>
+        <p class="text-sm text-ink-muted">Um link para a pessoa definir a própria senha (válido por 48 h, uso único) foi enviado para <?= e($u['email']) ?> — a senha não vai no e-mail. Se preferir entregar pessoalmente, use a senha provisória ao lado: ela não aparece de novo depois que você sair desta tela e exige troca no primeiro acesso.</p>
       </div>
       <div class="flex items-center gap-2">
         <code class="rounded-lg bg-canvas px-3 py-2 font-mono text-base tracking-wider" data-senha-provisoria><?= e($senhaProvisoria['senha']) ?></code>
@@ -210,7 +210,7 @@ foreach (Perms::CATALOGO as $grupo => $lista) {
             </form>
           <?php endif; ?>
           <?php if ($ativo && !$proprio): ?>
-            <form method="post" action="<?= e(url('/admin/usuarios/' . $id . '/redefinir-senha')) ?>" data-motivo="Gerar nova senha provisória para <?= e($u['nome']) ?>" data-confirm-text="A senha atual deixa de valer, as sessões abertas são encerradas e a nova senha vai por e-mail. Informe o motivo (ex.: esqueceu a senha)." data-confirm-label="Gerar nova senha" data-confirm-tone="primary">
+            <form method="post" action="<?= e(url('/admin/usuarios/' . $id . '/redefinir-senha')) ?>" data-motivo="Gerar nova senha provisória para <?= e($u['nome']) ?>" data-confirm-text="A senha atual deixa de valer e as sessões abertas são encerradas. A pessoa recebe por e-mail um link para definir a nova senha. Informe o motivo (ex.: esqueceu a senha)." data-confirm-label="Gerar nova senha" data-confirm-tone="primary">
               <?= csrf_field() ?>
               <button class="btn-secondary w-full"><?= icon('key', 'h-4 w-4') ?>Gerar nova senha provisória</button>
             </form>

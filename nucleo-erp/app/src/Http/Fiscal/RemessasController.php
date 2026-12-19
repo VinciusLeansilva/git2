@@ -55,8 +55,30 @@ final class RemessasController extends Controller
                     'valor_unitario' => $bem['valor_aquisicao'] !== null ? money_input((string) $bem['valor_aquisicao']) : ''];
             }
         }
+        // Retorno de remessa própria (o fornecedor não emitiu nota): já vem com chave, destinatário e saldo por item.
+        $remessa = null;
+        $linhas = null;
+        if ($req->int('remessa') > 0) {
+            $remessa = DB::one("SELECT n.id, n.numero, n.chave, n.operacao, n.destinatario_id, p.nome AS destinatario_nome FROM nfes n JOIN parceiros p ON p.id = n.destinatario_id
+                WHERE n.id = ? AND n.empresa_id = ? AND n.status = 'AUTORIZADA' AND n.operacao IN ('REMESSA_INDUSTRIALIZACAO','REMESSA_CONSERTO')", [$req->int('remessa'), Empresa::id()]);
+            if ($remessa) {
+                $tipo = $remessa['operacao'] === 'REMESSA_CONSERTO' ? 'RETORNO_CONSERTO' : 'RETORNO_INDUSTRIALIZACAO';
+                $porId = [];
+                foreach (DB::all('SELECT * FROM nfes_itens WHERE nfe_id = ?', [(int) $remessa['id']]) as $it) {
+                    $porId[(int) $it['id']] = $it;
+                }
+                $linhas = [];
+                foreach (Remessa::saldo((int) $remessa['id']) as $s) {
+                    if ($s['saldo'] > 0) {
+                        $it = $porId[$s['item_id']];
+                        $linhas[] = ['remessa_item_id' => $s['item_id'], 'produto_id' => $it['produto_id'], 'codigo' => $it['codigo'], 'descricao' => $it['descricao'], 'ncm' => $it['ncm'],
+                            'unidade' => $it['unidade'], 'quantidade' => qty($s['saldo']), 'valor_unitario' => money_input((string) $it['valor_unitario'])];
+                    }
+                }
+            }
+        }
         return $this->view('fiscal/remessas/nova', [
-            'title' => 'Nova remessa ou retorno', 'tipo' => $tipo, 'ordem' => $ordem, 'bem' => $bem, 'item' => $item,
+            'title' => 'Nova remessa ou retorno', 'tipo' => $tipo, 'ordem' => $ordem, 'bem' => $bem, 'item' => $item, 'remessa' => $remessa, 'linhasRemessa' => $linhas,
             'ordens' => DB::all("SELECT id, numero, descricao FROM producao_ordens WHERE empresa_id = ? AND status NOT IN ('CONCLUIDA','CANCELADA') ORDER BY numero DESC LIMIT 200", [Empresa::id()]),
             'bens' => DB::all("SELECT id, codigo, nome FROM bens WHERE empresa_id IN (?, ?) AND status <> 'BAIXADO' ORDER BY codigo LIMIT 300", [Empresa::id(), Empresa::raiz()]),
             'transportadoras' => array_column(DB::all('SELECT id, nome FROM parceiros WHERE transportadora = 1 AND ativo = 1 ORDER BY nome LIMIT 200'), 'nome', 'id'),

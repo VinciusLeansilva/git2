@@ -209,7 +209,7 @@ final class Configuracao
         }
         if ($ambiente === 1) {
             if (strtoupper(Str::ascii(trim($confirmacao))) !== 'PRODUCAO') {
-                throw ValidationException::one('confirmacao', 'Para ligar a produção, digite PRODUÇÃO no campo de confirmação.');
+                throw Campo::erro('confirmacao', 'Para ligar a produção, digite PRODUÇÃO no campo de confirmação.');
             }
             $falta = array_column(self::pendenciasEmitente(self::emitente()), 'texto');
             $cert = Certificado::info();
@@ -220,7 +220,7 @@ final class Configuracao
                 $falta[] = 'Mude a transmissão para "SEFAZ real".';
             }
             if ($falta) {
-                throw ValidationException::one('confirmacao', 'Antes de emitir em produção: ' . implode(' ', $falta));
+                throw Campo::erro('confirmacao', 'Antes de emitir em produção: ' . implode(' ', $falta));
             }
         }
         DB::tx(static function () use ($ambiente, $atual): void {

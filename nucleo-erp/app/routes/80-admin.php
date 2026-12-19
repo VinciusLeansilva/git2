@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Erp\Core\Router;
 use Erp\Http\Admin\AuditoriaController as A;
 use Erp\Http\Admin\ConfiguracoesController as C;
+use Erp\Http\Admin\DefinirSenhaController as D;
 use Erp\Http\Admin\EmpresasController as E;
 use Erp\Http\Admin\PerfisController as P;
 use Erp\Http\Admin\UsuariosController as U;
@@ -53,4 +54,8 @@ return static function (Router $r): void {
     $r->get('/admin/auditoria/exportar.csv', [A::class, 'exportar'], $aud);
     $r->get('/admin/auditoria/{id:\d+}', [A::class, 'ver'], $aud);
     $r->post('/admin/auditoria/verificar', [A::class, 'verificar'], $aud);
+
+    // Link de uso único enviado por e-mail (público: a pessoa ainda não tem senha).
+    $r->get('/definir-senha/{token:[a-f0-9]{64}}', [D::class, 'form'], ['public' => true]);
+    $r->post('/definir-senha/{token:[a-f0-9]{64}}', [D::class, 'salvar'], ['public' => true]);
 };

@@ -12,6 +12,7 @@ use Erp\Http\Fiscal\RemessasController as R;
 /** Fiscal: NF-e modelo 55 (emissão a partir da venda faturada), arquivos XML/DANFE e configurações. */
 return static function (Router $r): void {
     $r->get('/fiscal/nfe', [N::class, 'index'], ['perm' => 'fiscal.ver']);
+    $r->get('/fiscal/painel', [N::class, 'painel'], ['perm' => 'fiscal.ver']);
     $r->get('/fiscal/nfe/nova', [N::class, 'nova'], ['perm' => 'fiscal.emitir']);
     $r->post('/fiscal/nfe', [N::class, 'emitir'], ['perm' => 'fiscal.emitir']);
     $r->get('/fiscal/nfe/{id:\d+}', [N::class, 'ver'], ['perm' => 'fiscal.ver']);

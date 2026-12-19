@@ -5,6 +5,10 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 
+  // Diálogo que voltou com erro de validação (ex.: perda sem motivo) reabre sozinho.
+  const reabrir = $('[data-abrir-dialogo]');
+  if (reabrir) { const d = $(reabrir.dataset.abrirDialogo); if (d && d.showModal) d.showModal(); }
+
   const board = $('[data-kanban]');
   if (!board) return;
   const editavel = board.dataset.editavel === '1';
@@ -39,7 +43,10 @@
     const rp = $('[data-resumo="ponderado"]'); if (rp) rp.textContent = money(pond);
   }
 
+  let reposicionando = false; // mover o nó no DOM tira o foco; ignora esse focusout
   function colocar(card, col, index) {
+    reposicionando = true;
+    setTimeout(() => { reposicionando = false; }, 0);
     const list = listOf(col);
     const others = cardsOf(col).filter((c) => c !== card);
     const ref = others[index] || $('[data-col-vazia]', list);
@@ -242,7 +249,7 @@
     }
   });
   board.addEventListener('focusout', (e) => {
-    if (pego && e.target === pego.card && !board.contains(e.relatedTarget)) {
+    if (pego && !reposicionando && e.target === pego.card && !board.contains(e.relatedTarget)) {
       const p = pego; pego = null;
       p.card.classList.remove('ring-2', 'ring-brand-500');
       colocar(p.card, p.origem, p.index); recalcular();

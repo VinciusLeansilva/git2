@@ -19,7 +19,7 @@ $id = (int) $n['id'];
       </div>
       <button class="btn-secondary"><?= icon('mail', 'h-4 w-4') ?><?= $n['email_enviado_em'] ? 'Enviar de novo' : 'Enviar por e-mail' ?></button>
     </form>
-    <details class="card group" <?= has_error('correcao') ? 'open' : '' ?>>
+    <details class="card group self-start" <?= has_error('correcao') || has_error('confirmar_vedacao') ? 'open' : '' ?>>
       <summary class="card-header cursor-pointer list-none">
         <span class="card-title flex items-center gap-2"><?= icon('edit', 'h-4 w-4') ?>Carta de correção</span>
         <span class="text-sm text-ink-muted">para erros que não mexem em valores</span>
@@ -34,12 +34,19 @@ $id = (int) $n['id'];
                     placeholder="Ex.: Onde se lê espécie VOLUME, leia-se CAIXA DE MADEIRA; peso bruto 182,500 kg." <?= field_aria('correcao') ?>><?= e((string) old('correcao')) ?></textarea>
           <?= error_for('correcao') ?>
         </div>
+        <?php if (has_error('confirmar_vedacao')): ?>
+          <label class="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/5 p-3 text-sm">
+            <input type="checkbox" class="checkbox mt-0.5" name="confirmar_vedacao" value="1">
+            <span>Confirmo que a carta <strong>não altera</strong> valor, quantidade, imposto, datas nem troca o emitente ou o destinatário — só cita esses dados.
+              <span class="mt-1 block text-xs text-ink-soft"><?= e((string) (\Erp\Core\Session::errors()['confirmar_vedacao'] ?? '')) ?></span></span>
+          </label>
+        <?php endif; ?>
         <button class="btn-secondary"><?= icon('send', 'h-4 w-4') ?>Registrar carta de correção</button>
       </form>
     </details>
   <?php endif; ?>
   <?php if ($podeCancelar): ?>
-    <details class="card" <?= has_error('justificativa') ? 'open' : '' ?>>
+    <details class="card self-start" <?= has_error('justificativa') ? 'open' : '' ?>>
       <summary class="card-header cursor-pointer list-none">
         <span class="card-title flex items-center gap-2 <?= $horasCancelar ? 'text-bad' : 'text-ink-muted' ?>"><?= icon('x-circle', 'h-4 w-4') ?>Cancelar a NF-e</span>
         <span class="text-sm <?= $horasCancelar && $horasCancelar <= 3 ? 'font-medium text-warn' : 'text-ink-muted' ?>"><?= $horasCancelar ? 'prazo: mais ' . e(plural($horasCancelar, 'hora', 'horas')) : 'prazo de 24 h encerrado' ?></span>

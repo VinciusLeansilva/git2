@@ -52,7 +52,7 @@ final class Eventos
     }
 
     /** @return array{ok:bool,cstat:int,motivo:string,protocolo:?string} */
-    public static function cartaCorrecao(int $nfeId, string $correcao): array
+    public static function cartaCorrecao(int $nfeId, string $correcao, bool $confirmado = false): array
     {
         self::exigir('fiscal.emitir', 'Seu perfil não pode emitir carta de correção.');
         $n = Emissor::nota($nfeId);
@@ -60,12 +60,51 @@ final class Eventos
         if ($n['status'] !== 'AUTORIZADA') {
             throw new HttpException(409, 'Carta de correção só vale para nota autorizada e não cancelada.');
         }
+        $vedadas = self::vedacoesCce($txt);
+        if ($vedadas && !$confirmado) {
+            throw new ValidationException([
+                'correcao' => 'Pelo texto, a correção mexe em ' . self::lista($vedadas) . ' — a carta de correção não pode alterar isso (Convênio SINIEF s/nº de 1970, art. 7º, § 1º-A). '
+                    . 'Para valor ou quantidade a maior, emita nota complementar; a menor ou destinatário errado: cancele em até 24 h e emita outra, ou faça a devolução.',
+                'confirmar_vedacao' => 'Se o texto só cita esses dados sem alterá-los, marque a confirmação e registre de novo.',
+            ], 'A carta de correção não pode alterar ' . self::lista($vedadas) . '. Veja as alternativas no formulário.');
+        }
         $seq = (int) DB::val("SELECT COALESCE(MAX(sequencia), 0) FROM nfes_eventos WHERE nfe_id = ? AND tipo = 'CARTA_CORRECAO' AND cstat IN (135, 136)", [$nfeId]) + 1;
         if ($seq > 20) {
             throw new HttpException(409, 'A nota já tem 20 cartas de correção, o limite da SEFAZ.');
         }
         $det = '<descEvento>Carta de Correcao</descEvento><xCorrecao>' . self::x($txt) . '</xCorrecao><xCondUso>' . self::COND_USO . '</xCondUso>';
         return self::evento($n, self::CARTA_CORRECAO, $seq, $det, 'envCCe_v1.00.xsd', 'CARTA_CORRECAO', $txt);
+    }
+
+    /**
+     * Assuntos vedados à CC-e citados no texto (art. 7º, § 1º-A do Convênio SINIEF s/nº/70): variáveis que determinam o valor do imposto
+     * (base, alíquota, preço, quantidade, valor), dados cadastrais que mudem o remetente ou o destinatário e a data de emissão ou de saída.
+     * @return list<string>
+     */
+    public static function vedacoesCce(string $texto): array
+    {
+        $t = mb_strtolower(strtr($texto, ['á' => 'a', 'à' => 'a', 'â' => 'a', 'ã' => 'a', 'é' => 'e', 'ê' => 'e', 'í' => 'i', 'ó' => 'o', 'ô' => 'o', 'õ' => 'o', 'ú' => 'u', 'ç' => 'c',
+            'Á' => 'a', 'É' => 'e', 'Í' => 'i', 'Ó' => 'o', 'Ú' => 'u', 'Ç' => 'c', 'Ã' => 'a', 'Õ' => 'o', 'Â' => 'a', 'Ê' => 'e', 'Ô' => 'o']));
+        $regras = [
+            'valor ou preço' => '/\b(valor(es)?|preco|vlr|vl\.?\s?unit|total da nota|desconto|acrescimo)\b|r\$\s*\d/u',
+            'quantidade' => '/\b(quantidades?|qtde?s?|qtd\.?|quant\.)(?=\W|$)/u',
+            'base de cálculo, alíquota ou imposto' => '/\b(base de calculo|aliquotas?|icms|ipi|pis|cofins|substituicao tributaria|cst|csosn)\b/u',
+            'data de emissão ou de saída' => '/\bdata (de |da )?(emissao|saida|entrada)\b|\bdt\.? ?(emissao|saida)\b/u',
+            'emitente ou destinatário' => '/\b(cnpj|cpf|inscricao estadual|razao social)\b|\b(outro|trocar?|mudar|substituir|alterar) (o |de )?(destinatario|cliente|emitente)\b|\bdestinatario (errado|correto|e o)\b/u',
+        ];
+        $out = [];
+        foreach ($regras as $rotulo => $re) {
+            if (preg_match($re, $t)) {
+                $out[] = $rotulo;
+            }
+        }
+        return $out;
+    }
+
+    /** @param list<string> $itens */
+    private static function lista(array $itens): string
+    {
+        return count($itens) > 1 ? implode(', ', array_slice($itens, 0, -1)) . ' e ' . end($itens) : (string) ($itens[0] ?? '');
     }
 
     /**
@@ -99,12 +138,12 @@ final class Eventos
         $usadas = DB::all("SELECT numero, status FROM nfes WHERE empresa_id = ? AND modelo = 55 AND serie = ? AND ambiente = ? AND numero BETWEEN ? AND ?
             AND status IN ('ASSINADA','ENVIADA','AUTORIZADA','CANCELADA','DENEGADA','INUTILIZADA') ORDER BY numero LIMIT 5", [$empresaId, $serie, $amb, $inicial, $final]);
         if ($usadas) {
-            throw ValidationException::one('numero_inicial', sprintf('O número %d já foi %s. Ajuste a faixa.', $usadas[0]['numero'],
+            throw Campo::erro('numero_inicial', sprintf('O número %d já foi %s. Ajuste a faixa.', $usadas[0]['numero'],
                 in_array($usadas[0]['status'], ['ASSINADA', 'ENVIADA'], true) ? 'enviado à SEFAZ (consulte a nota antes)' : 'usado (' . mb_strtolower(Emissor::rotulo($usadas[0]['status'])) . ')'));
         }
         if (DB::val("SELECT 1 FROM nfes_inutilizacoes WHERE empresa_id = ? AND serie = ? AND ambiente = ? AND status = 'HOMOLOGADA' AND numero_inicial <= ? AND numero_final >= ?",
             [$empresaId, $serie, $amb, $final, $inicial])) {
-            throw ValidationException::one('numero_inicial', 'Parte desta faixa já foi inutilizada.');
+            throw Campo::erro('numero_inicial', 'Parte desta faixa já foi inutilizada.');
         }
         $cert = Certificado::carregar();
         $emit = Configuracao::emitente($empresaId);
@@ -180,6 +219,7 @@ final class Eventos
             if ($ok && $tp === self::CANCELAMENTO) {
                 DB::update('nfes', ['status' => 'CANCELADA', 'cancelamento_motivo' => $texto, 'cancelada_em' => DB::now(), 'atualizado_em' => DB::now(),
                     'atualizado_por' => Auth::id(), 'versao' => (int) $atual['versao'] + 1], 'id = ?', [(int) $n['id']]);
+                Remessa::estornarRetorno($n);
             }
             Audit::record('nfes', (int) $n['id'], $ok ? ($tp === self::CANCELAMENTO ? 'CANCELAR' : 'CORRIGIR') : 'REJEITAR',
                 ['status' => $atual['status'] ?? null], ['evento' => $tipo, 'sequencia' => $seq, 'cstat' => $r->cStat, 'protocolo' => $r->protocolo], mb_substr($texto, 0, 500), (int) $n['empresa_id']);
@@ -210,7 +250,7 @@ final class Eventos
     {
         $t = trim((string) preg_replace('/\s+/u', ' ', Texto::limpar($s, 0)));
         if (mb_strlen($t) < $min || mb_strlen($t) > $max) {
-            throw ValidationException::one($campo, $msg);
+            throw Campo::erro($campo, $msg);
         }
         return $t;
     }

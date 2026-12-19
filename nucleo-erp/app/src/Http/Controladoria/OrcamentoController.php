@@ -105,7 +105,15 @@ final class OrcamentoController extends Controller
         foreach (DB::all('SELECT centro_custo_id, SUM(valor_previsto) t FROM orcamentos WHERE versao_id = ? GROUP BY centro_custo_id', [$id]) as $r) {
             $totaisCc[(int) $r['centro_custo_id']] = \Erp\Support\Dec::cents((string) $r['t']);
         }
+        // Rótulos legíveis para a trilha de auditoria da grade (chaves "conta/mês").
+        $rotulos = ['centro_custo_id' => 'Centro de custo', 'celulas' => 'Células gravadas'];
+        foreach (DB::all('SELECT id, codigo, nome FROM plano_contas WHERE empresa_id = ? AND analitica = 1', [Empresa::raiz()]) as $c) {
+            for ($m = 1; $m <= 12; $m++) {
+                $rotulos[$c['id'] . '/' . $m] = $c['codigo'] . ' ' . $c['nome'] . ' · ' . mes_nome($m, true);
+            }
+        }
         return $this->view('controladoria/orcamento/grade', [
+            'rotulos' => $rotulos,
             'title' => $g['versao']['nome'] . ' — ' . $g['centro']['nome'], 'g' => $g, 'centros' => $centros, 'cc' => $cc, 'totaisCc' => $totaisCc,
             'editavel' => $g['versao']['status'] === 'RASCUNHO' && Auth::can('controladoria.orcamento'),
             'podeAprovar' => Auth::can('controladoria.aprovar'), 'podeEditar' => Auth::can('controladoria.orcamento'),
@@ -118,7 +126,7 @@ final class OrcamentoController extends Controller
         $id = (int) $req->param('id');
         $cc = $req->int('cc');
         $n = Orcamento::salvarGrade($id, $cc, $req->arr('v'), $req->int('versao') ?: null);
-        $this->flash('success', $n > 0 ? plural($n, 'célula alterada', 'células alteradas') . ' e registrada(s) na auditoria.' : 'Nenhum valor foi alterado.');
+        $this->flash('success', $n > 0 ? plural($n, 'célula alterada', 'células alteradas') . ($n === 1 ? ' e registrada' : ' e registradas') . ' na auditoria.' : 'Nenhum valor foi alterado.');
         return $this->redirect('/controladoria/orcamento/versoes/' . $id . '?cc=' . $cc);
     }
 
