@@ -21,6 +21,71 @@ final class Parceiros
     public const IE_INDICADOR = [1 => 'Contribuinte do ICMS', 2 => 'Contribuinte isento', 9 => 'Não contribuinte'];
     public const ORIGENS = ['Indicação', 'Cliente da carteira', 'Feira/evento', 'Visita do vendedor', 'Prospecção ativa', 'LinkedIn', 'Google', 'Site', 'Instagram', 'WhatsApp', 'Passou na loja', 'Outro'];
 
+    /** Código IBGE da UF (2 primeiros dígitos do município). */
+    public const UF_IBGE = [
+        'RO' => '11', 'AC' => '12', 'AM' => '13', 'RR' => '14', 'PA' => '15', 'AP' => '16', 'TO' => '17', 'MA' => '21', 'PI' => '22',
+        'CE' => '23', 'RN' => '24', 'PB' => '25', 'PE' => '26', 'AL' => '27', 'SE' => '28', 'BA' => '29', 'MG' => '31', 'ES' => '32',
+        'RJ' => '33', 'SP' => '35', 'PR' => '41', 'SC' => '42', 'RS' => '43', 'MS' => '50', 'MT' => '51', 'GO' => '52', 'DF' => '53',
+    ];
+
+    /** Municípios cujo código oficial não segue o dígito verificador (aceitos pela SEFAZ). */
+    private const IBGE_EXCECOES = ['2201919', '2201988', '2202251', '2611533', '3117836', '3152131', '4305871', '5203939', '5203962'];
+
+    /** Tamanhos da IE (só dígitos) por UF; SP também aceita produtor rural "P" + 12 dígitos. */
+    private const IE_TAMANHOS = [
+        'AC' => [13], 'AL' => [9], 'AP' => [9], 'AM' => [9], 'BA' => [8, 9], 'CE' => [9], 'DF' => [13], 'ES' => [9], 'GO' => [9],
+        'MA' => [9], 'MT' => [9, 11], 'MS' => [9], 'MG' => [13], 'PA' => [9], 'PB' => [9], 'PR' => [10], 'PE' => [9, 14], 'PI' => [9],
+        'RJ' => [8], 'RN' => [9, 10], 'RS' => [10], 'RO' => [9, 14], 'RR' => [9], 'SC' => [9], 'SP' => [12], 'SE' => [9], 'TO' => [9, 11],
+    ];
+
+    /** Dígito verificador do código IBGE (pesos 1,2,1,2,1,2; produtos > 9 somam os algarismos). */
+    public static function ibgeValido(string $codigo): bool
+    {
+        if (!preg_match('/^\d{7}$/', $codigo)) {
+            return false;
+        }
+        if (in_array($codigo, self::IBGE_EXCECOES, true)) {
+            return true;
+        }
+        $soma = 0;
+        for ($i = 0; $i < 6; $i++) {
+            $p = (int) $codigo[$i] * ($i % 2 === 0 ? 1 : 2);
+            $soma += $p > 9 ? $p - 9 : $p;
+        }
+        return (10 - $soma % 10) % 10 === (int) $codigo[6];
+    }
+
+    /** Mensagem de erro do código IBGE do município (null = válido). */
+    public static function erroIbge(string $codigo, string $uf): ?string
+    {
+        if (strlen($codigo) !== 7) {
+            return 'O código IBGE do município tem 7 dígitos (ex.: 3550308 para São Paulo).';
+        }
+        if ($uf !== '' && isset(self::UF_IBGE[$uf]) && substr($codigo, 0, 2) !== self::UF_IBGE[$uf]) {
+            return sprintf('Este código IBGE não é de %s (os municípios de %s começam com %s).', $uf, $uf, self::UF_IBGE[$uf]);
+        }
+        if (!self::ibgeValido($codigo)) {
+            return 'Código IBGE inválido: o dígito verificador não confere.';
+        }
+        return null;
+    }
+
+    /** Mensagem de erro da IE informada (null = válida): só dígitos e tamanho da UF. */
+    public static function erroIe(string $ie, string $uf): ?string
+    {
+        if ($uf === 'SP' && preg_match('/^P\d{12}$/', $ie)) {
+            return null;
+        }
+        if (!ctype_digit($ie)) {
+            return 'A inscrição estadual tem só números (ou escreva ISENTO).';
+        }
+        $tam = self::IE_TAMANHOS[$uf] ?? null;
+        if ($tam !== null && !in_array(strlen($ie), $tam, true)) {
+            return sprintf('A inscrição estadual de %s tem %s dígitos.', $uf, implode(' ou ', $tam));
+        }
+        return null;
+    }
+
     /**
      * Valida e normaliza o formulário. Lança ValidationException com todos os campos inválidos.
      * @param array<string,mixed> $in
@@ -81,13 +146,47 @@ final class Parceiros
         if ($uf !== '' && !Validator::uf($uf)) {
             $e['uf'] = 'UF inválida.';
         }
+        // NF-e: indIEDest e IE do destinatário.
         $ieInd = (int) ($in['ie_indicador'] ?? 9);
         if (!isset(self::IE_INDICADOR[$ieInd])) {
             $ieInd = 9;
         }
         $ie = strtoupper(preg_replace('/[^0-9A-Za-z]/', '', (string) ($in['ie'] ?? '')) ?? '');
-        if ($ieInd === 1 && $ie === '') {
+        if ($ie === 'ISENTO' || $ie === 'ISENTA') {
+            $ieInd = 2;
+            $ie = '';
+        }
+        if ($tipo === 'F' && $ieInd === 1) {
+            $ieInd = 9; // pessoa física fica como não contribuinte (o formulário avisa)
+        }
+        if ($tipo === 'E') {
+            $ieInd = 9;
+            $ie = '';
+        }
+        if ($ieInd === 2 && $ie !== '') {
+            $e['ie'] = 'Contribuinte isento não informa IE na NF-e: deixe em branco ou escreva ISENTO.';
+        } elseif ($ieInd === 1 && $ie === '') {
             $e['ie'] = 'Contribuinte do ICMS precisa da inscrição estadual.';
+        } elseif ($ie !== '' && ($erroIe = self::erroIe($ie, $uf)) !== null) {
+            $e['ie'] = $erroIe;
+        }
+
+        $cm = $dig('codigo_municipio');
+        if (trim((string) ($in['codigo_municipio'] ?? '')) !== '' && ($erroIbge = self::erroIbge($cm, $uf)) !== null) {
+            $e['codigo_municipio'] = $erroIbge;
+        }
+        // Cliente recebe NF-e: o grupo enderDest exige endereço completo com município IBGE.
+        if (!empty($in['cliente']) && $tipo !== 'E') {
+            $faltam = [
+                'cep' => 'Informe o CEP (obrigatório na NF-e).', 'logradouro' => 'Informe o logradouro.', 'numero' => 'Informe o número (ou S/N).',
+                'bairro' => 'Informe o bairro.', 'cidade' => 'Informe a cidade.', 'uf' => 'Escolha a UF.',
+                'codigo_municipio' => 'Informe o código IBGE do município (7 dígitos; o CEP preenche sozinho).',
+            ];
+            foreach ($faltam as $k => $msg) {
+                if (!isset($e[$k]) && trim((string) ($in[$k] ?? '')) === '') {
+                    $e[$k] = $msg;
+                }
+            }
         }
         $limite = null;
         if (trim((string) ($in['limite_credito'] ?? '')) !== '') {
@@ -119,12 +218,12 @@ final class Parceiros
         };
         $dados = [
             'tipo_pessoa' => $tipo, 'nome' => $nome, 'fantasia' => $txt('fantasia', 120), 'documento' => $doc !== '' ? $doc : null,
-            'ie' => $ie !== '' ? mb_substr($ie, 0, 20) : null, 'ie_indicador' => $tipo === 'F' && $ieInd === 1 ? 9 : $ieInd, 'im' => $txt('im', 20),
+            'ie' => $ie !== '' ? mb_substr($ie, 0, 20) : null, 'ie_indicador' => $ieInd, 'im' => $txt('im', 20),
             'email' => $email !== null ? mb_strtolower($email) : null, 'email_nfe' => $emailNfe !== null ? mb_strtolower($emailNfe) : null,
             'telefone' => $dig('telefone') ?: null, 'celular' => $dig('celular') ?: null,
             'cep' => $cep ?: null, 'logradouro' => $txt('logradouro', 160), 'numero' => $txt('numero', 20), 'complemento' => $txt('complemento', 80),
             'bairro' => $txt('bairro', 80), 'cidade' => $txt('cidade', 80), 'uf' => $uf ?: null,
-            'codigo_municipio' => ($cm = $dig('codigo_municipio')) !== '' && strlen($cm) === 7 ? $cm : null,
+            'codigo_municipio' => $cm !== '' && !isset($e['codigo_municipio']) ? $cm : null,
             'vendedor_id' => $fk('vendedor_id', 'usuarios'), 'tabela_preco_id' => $fk('tabela_preco_id', 'tabelas_preco'),
             'forma_pagamento_id' => $fk('forma_pagamento_id', 'formas_pagamento'),
             'prazo_padrao_dias' => $prazo !== '' && ctype_digit($prazo) ? (int) $prazo : null,

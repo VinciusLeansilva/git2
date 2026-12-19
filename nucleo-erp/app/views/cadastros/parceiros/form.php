@@ -92,10 +92,12 @@ if (!empty($p['origem']) && !isset($origens[$p['origem']])) {
         <select class="select" id="ie_indicador" name="ie_indicador">
           <?= options(Parceiros::IE_INDICADOR, old('ie_indicador', (string) ($p['ie_indicador'] ?? 9))) ?>
         </select>
+        <p class="help" data-show-if="tipo_pessoa=F">Pessoa física sai na NF-e como não contribuinte.</p>
       </div>
       <div class="lg:col-span-3" data-show-if="tipo_pessoa=J|F">
         <label class="label" for="ie">Inscrição estadual</label>
         <input class="<?= e(field_class('ie')) ?> font-mono" id="ie" name="ie" value="<?= e($val('ie')) ?>" maxlength="20" autocomplete="off"<?= field_aria('ie') ?>>
+        <p class="help">Só números. Isento: escreva ISENTO.</p>
         <?= error_for('ie') ?>
       </div>
       <div class="lg:col-span-3" data-show-if="tipo_pessoa=J">
@@ -138,29 +140,37 @@ if (!empty($p['origem']) && !isset($origens[$p['origem']])) {
       <div class="lg:col-span-3">
         <label class="label" for="cep">CEP</label>
         <input class="<?= e(field_class('cep')) ?>" id="cep" name="cep" value="<?= e($val('cep', 'cep')) ?>" data-mask="cep" data-cep-lookup inputmode="numeric" autocomplete="off"<?= field_aria('cep') ?>>
-        <p class="help">O endereço é preenchido pelo CEP.</p>
+        <p class="help">O CEP preenche endereço e código IBGE. Cliente precisa do endereço completo para a NF-e.</p>
         <?= error_for('cep') ?>
       </div>
       <div class="lg:col-span-7">
         <label class="label" for="logradouro">Logradouro</label>
-        <input class="input" id="logradouro" name="logradouro" value="<?= e($val('logradouro')) ?>" maxlength="160">
+        <input class="<?= e(field_class('logradouro')) ?>" id="logradouro" name="logradouro" value="<?= e($val('logradouro')) ?>" maxlength="160">
+        <?= error_for('logradouro') ?>
       </div>
       <div class="lg:col-span-2">
         <label class="label" for="numero">Número</label>
-        <input class="input" id="numero" name="numero" value="<?= e($val('numero')) ?>" maxlength="20">
+        <input class="<?= e(field_class('numero')) ?>" id="numero" name="numero" value="<?= e($val('numero')) ?>" maxlength="20">
+        <?= error_for('numero') ?>
       </div>
-      <div class="lg:col-span-4">
+      <div class="lg:col-span-3">
         <label class="label" for="complemento">Complemento</label>
         <input class="input" id="complemento" name="complemento" value="<?= e($val('complemento')) ?>" maxlength="80">
       </div>
-      <div class="lg:col-span-3">
+      <div class="lg:col-span-2">
         <label class="label" for="bairro">Bairro</label>
-        <input class="input" id="bairro" name="bairro" value="<?= e($val('bairro')) ?>" maxlength="80">
+        <input class="<?= e(field_class('bairro')) ?>" id="bairro" name="bairro" value="<?= e($val('bairro')) ?>" maxlength="80">
+        <?= error_for('bairro') ?>
       </div>
       <div class="lg:col-span-3">
         <label class="label" for="cidade">Cidade</label>
-        <input class="input" id="cidade" name="cidade" value="<?= e($val('cidade')) ?>" maxlength="80">
-        <input type="hidden" name="codigo_municipio" value="<?= e($val('codigo_municipio')) ?>">
+        <input class="<?= e(field_class('cidade')) ?>" id="cidade" name="cidade" value="<?= e($val('cidade')) ?>" maxlength="80"<?= field_aria('cidade') ?>>
+        <?= error_for('cidade') ?>
+      </div>
+      <div class="lg:col-span-2">
+        <label class="label" for="codigo_municipio">Código IBGE</label>
+        <input class="<?= e(field_class('codigo_municipio')) ?> font-mono" id="codigo_municipio" name="codigo_municipio" value="<?= e($val('codigo_municipio')) ?>" inputmode="numeric" maxlength="7" autocomplete="off"<?= field_aria('codigo_municipio') ?>>
+        <?= error_for('codigo_municipio') ?>
       </div>
       <div class="lg:col-span-2">
         <label class="label" for="uf">UF</label>

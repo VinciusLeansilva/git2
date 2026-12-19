@@ -81,7 +81,16 @@ final class ParceirosController extends Controller
         $this->exigir($v['perm']);
         $id = Parceiros::salvar(null, $req->post);
         $this->flash('success', ucfirst($v['um']) . ' cadastrado.');
+        $this->avisarPfRebaixada($req);
         return $this->redirect($req->str('_depois') === 'novo' ? '/cadastros/' . $visao . '/novo' : '/cadastros/parceiros/' . $id);
+    }
+
+    /** Pessoa física marcada como contribuinte é gravada como não contribuinte (indIEDest 9): avisa no lugar do "salvo". */
+    private function avisarPfRebaixada(Request $req): void
+    {
+        if (($req->post['tipo_pessoa'] ?? '') === 'F' && (string) ($req->post['ie_indicador'] ?? '') === '1') {
+            $this->flash('warning', 'Cadastro salvo. Pessoa física ficou como "Não contribuinte" do ICMS na NF-e; para produtor rural com IE, cadastre como pessoa jurídica ou fale com a contabilidade.');
+        }
     }
 
     public function editar(Request $req): Response
@@ -98,6 +107,7 @@ final class ParceirosController extends Controller
         $this->exigirAlgum($p);
         Parceiros::salvar($id, $req->post, $req->int('versao'));
         $this->flash('success', 'Cadastro atualizado.');
+        $this->avisarPfRebaixada($req);
         return $this->redirect('/cadastros/parceiros/' . $id);
     }
 
