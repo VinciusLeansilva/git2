@@ -34,6 +34,7 @@
           barra.setAttribute('aria-valuenow', String(pct));
           texto.textContent = fmt(feitos) + ' de ' + fmt(r.total) + ' registros conferidos…';
           if (r.concluido) {
+            prog.style.width = '100%'; barra.setAttribute('aria-valuenow', '100');
             icone.className = icone.className.replace(/bg-\S+-soft|bg-canvas|text-good|text-bad|text-ink-muted/g, '').trim() + (r.ok ? ' bg-good-soft text-good' : ' bg-bad-soft text-bad');
             if (r.ok) {
               titulo.textContent = 'Cadeia íntegra';
