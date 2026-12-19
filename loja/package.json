@@ -1,0 +1,12 @@
+{
+  "name": "loja-aulaviva",
+  "private": true,
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i resources/css/app.css -o public/assets/css/app.css --minify",
+    "watch:css": "tailwindcss -c tailwind.config.js -i resources/css/app.css -o public/assets/css/app.css --watch"
+  },
+  "devDependencies": {
+    "@tailwindcss/forms": "^0.5.9",
+    "tailwindcss": "^3.4.17"
+  }
+}

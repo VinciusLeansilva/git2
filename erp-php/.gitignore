@@ -1,0 +1,3 @@
+dist/
+public_html/data/*
+!public_html/data/.htaccess

@@ -1,0 +1,13 @@
+/node_modules/
+/app/vendor/
+/config/config.php
+/config/config.testing.php
+/storage/logs/*
+/storage/cache/*
+/storage/sessions/*
+/storage/private/*
+!/storage/**/.gitkeep
+/dist/
+.phpunit.cache/
+.phpunit.result.cache
+/gan-harness/

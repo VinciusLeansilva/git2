@@ -1,0 +1,17 @@
+/node_modules/
+/app/vendor/
+/config/config.php
+/storage/logs/*
+/storage/cache/*
+/storage/sessions/*
+/storage/private/*
+!/storage/**/.gitkeep
+/public/uploads/*
+!/public/uploads/.htaccess
+!/public/uploads/.gitkeep
+/build/
+/e2e/test-results/
+/e2e/playwright-report/
+/.phpunit.cache/
+.env
+*.log
